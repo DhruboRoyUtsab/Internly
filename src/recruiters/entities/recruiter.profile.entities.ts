@@ -1,25 +1,36 @@
-import { Column, Entity, Index, JoinColumn, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
-import { Users } from '../../users/entity/user.entity.js';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  ManyToOne,
+  JoinColumn,
+} from 'typeorm';
+import { Users } from '../../users/entity/user.entity.js'; 
 
 @Entity('recruiter_profile')
 export class RecruiterProfileEntities {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column()
-  @Index({ unique: true })
+  @Column({ name: 'recruiterId', type: 'varchar' })
   recruiterId: string;
 
-  @OneToOne(() => Users, { onDelete: 'CASCADE' })
+
+  @ManyToOne(() => Users, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })
   user: Users;
 
   @Column({ type: 'varchar', length: 30, nullable: true })
-  phone: string | null;
+  phone: string;
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  ImageURL: string | null;
+  @Column({ name: 'ImageURL', type: 'varchar', length: 255, nullable: true })
+  ImageURL: string;
 
   @Column({ type: 'varchar', length: 1000, nullable: true })
-  bio: string | null;
+  bio: string;
+
+  @Column({ name: 'user_id', type: 'uuid', nullable: true })
+  userId: string;
+
+  
 }

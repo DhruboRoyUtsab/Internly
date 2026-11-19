@@ -20,7 +20,8 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
-    "seed:admin": "node --env-file=.env scripts/seed-admin.mjs"
+    "seed:admin": "node --env-file=.env scripts/seed-admin.mjs",
+    "backfill:student-profiles": "node --env-file=.env scripts/backfill-student-profiles.mjs"
   },
   "dependencies": {
     "@nestjs-modules/mailer": "^4.0.0",

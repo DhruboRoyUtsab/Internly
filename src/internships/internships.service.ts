@@ -55,7 +55,7 @@ export class InternshipsService {
 
     if (
       user.role !== UserRole.ADMIN &&
-      internship.recruiter.recruiterId !== user.id
+      internship.recruiter.userId !== user.id
     ) {
       throw new ForbiddenException('You can only update your own internships');
     }
@@ -81,7 +81,7 @@ export class InternshipsService {
 
     if (
       user.role !== UserRole.ADMIN &&
-      internship.recruiter.recruiterId !== user.id
+      internship.recruiter.userId !== user.id
     ) {
       throw new ForbiddenException('You can only delete your own internships');
     }

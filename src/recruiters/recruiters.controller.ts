@@ -13,13 +13,14 @@ import { RecruiterProfileEntities } from './entities/recruiter.profile.entities.
 export class RecruitersController {
   constructor(private readonly recruitersService: RecruitersService) {}
 
+
   @Get(":id")
   async getRecruiterProfile(@Param("id") id:string):Promise<RecruiterProfileEntities | null> {
     return await this.recruitersService.getRecruiterProfile(id);
   }
 
   @Patch(":id")
-  async updateRecruiterProfile(@Param("id") id:string, @Body()  dto: RecruiterProfileDto):Promise<RecruiterProfileEntities | null> {
-    return await this.recruitersService.updateRecruiterProfile(id, dto);
+  async updateRecruiterProfile(@Param("id") id:string, @Body()  dto: RecruiterProfileDto & { fullName?: string }):Promise<RecruiterProfileEntities | null> {
+    return await this.recruitersService.updateRecruiterProfile(id, dto as { fullname?: string } & RecruiterProfileDto);
   }
 }

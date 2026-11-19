@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Users } from '../users/entity/user.entity.js';
+import { RecruiterProfileEntities } from '../recruiters/entities/recruiter.profile.entities.js';
+import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { RegisterStudentDto } from './dto/register-student.dto.js';
@@ -35,6 +37,10 @@ const TOKEN_EXPIRES_MS = 7 * 24 * 60 * 60 * 1000;
 export class AuthService {
   constructor(
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
+    @InjectRepository(RecruiterProfileEntities)
+    private readonly recruiterRepo: Repository<RecruiterProfileEntities>,
+    @InjectRepository(StudentProfiles)
+    private readonly studentProfileRepo: Repository<StudentProfiles>,
     private readonly jwtService: JwtService,
     private readonly mailService: MailService,
   ) {}
@@ -61,6 +67,21 @@ export class AuthService {
         emailVerificationExpiresAt: new Date(Date.now() + TOKEN_EXPIRES_MS),
       });
       const saved = await this.userRepo.save(user);
+
+      if (role === 'RECRUITER') {
+        const recruiterProfile = this.recruiterRepo.create({
+          userId: saved.id,
+          recruiterId: `REC-${Math.floor(1000 + Math.random() * 9000)}`,
+        });
+        await this.recruiterRepo.save(recruiterProfile);
+      }
+
+      if (role === 'STUDENT') {
+        const studentProfile = this.studentProfileRepo.create({
+          userId: saved.id,
+        });
+        await this.studentProfileRepo.save(studentProfile);
+      }
 
       await this.mailService.send(
         saved.email,

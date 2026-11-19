@@ -7,7 +7,7 @@ export class RecruiterProfileDto {
     @IsString()
     @MaxLength(100)
     @MinLength(2)
-    name?:string | null;
+    fullname:string | null;
 
     @IsOptional()
     @Matches(/^\+?[0-9\s\-()]{7,20}$/, { message: 'phone must be a valid phone number' })
