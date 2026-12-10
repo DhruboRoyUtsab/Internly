@@ -48,6 +48,7 @@ import { RequestLoggerMiddleware } from './common/middleware/request-logger.midd
       database: process.env.DB_NAME ?? 'internly',
       autoLoadEntities: true,
       synchronize: true,
+      invalidWhereValuesBehavior: { undefined: 'ignore' },
     }),
     // Member 1
     UsersModule,

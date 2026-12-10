@@ -8,12 +8,12 @@ import {
 } from 'class-validator';
 
 export class LoginDto {
-  @ApiProperty({ example: 'dhrubo@aiub.edu' })
+  @ApiProperty({ example: 'admin@internly.test' })
   @IsNotEmpty()
   @IsEmail()
   email: string;
 
-  @ApiProperty({ example: 'Str0ngPass1' })
+  @ApiProperty({ example: 'Admin@Admin!4' })
   @IsNotEmpty()
   @IsString()
   @MinLength(8, { message: 'Password must be at least 8 characters' })
