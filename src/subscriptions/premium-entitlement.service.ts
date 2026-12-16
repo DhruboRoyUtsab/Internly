@@ -1,6 +1,6 @@
 import { Injectable, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThan } from 'typeorm';
+import { IsNull, MoreThan, Repository } from 'typeorm';
 import { Subscription } from './entities/subscription.entity.js';
 import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js';
 
@@ -39,7 +39,7 @@ export class PremiumEntitlementService {
         {
           userId,
           status: SubscriptionStatus.ACTIVE,
-          currentPeriodEnd: undefined, // Lifetime or unset
+          currentPeriodEnd: IsNull(),
         },
       ],
     });
