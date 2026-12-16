@@ -31,7 +31,16 @@ export class StudentProfileService {
       userId: profile.userId,
     });
     if (exist) {
-      throw new ConflictException('This user has already a student profile');
+      // Registration now provisions an empty profile, so treat this endpoint
+      // as an upsert: fill in / update the existing profile instead of failing.
+      const { userId: _userId, ...updates } = profile;
+      const cleanUpdates = Object.fromEntries(
+        Object.entries(updates).filter(([, value]) => value !== undefined),
+      );
+      if (Object.keys(cleanUpdates).length > 0) {
+        await this.profileRepo.update(exist.id, cleanUpdates);
+      }
+      return this.getStudentProfileById(exist.id);
     }
     const newProfile = this.profileRepo.create({ ...profile });
 

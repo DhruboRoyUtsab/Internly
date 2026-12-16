@@ -54,4 +54,5 @@ export class InternshipsController {
   ): Promise<void> {
     return this.internshipsService.deleteInternship(user, id);
   }
+  
 }
