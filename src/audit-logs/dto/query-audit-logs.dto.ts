@@ -1,17 +1,19 @@
-import { IsOptional, IsString, IsInt, Min } from 'class-validator';
+import { IsOptional, IsString, IsInt, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class QueryAuditLogsDto {
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   action?: string;
 
   @IsOptional()
   @IsString()
   entityName?: string;
 
+  // actor_id is a uuid column: a non-UUID value made Postgres error (500).
   @IsOptional()
-  @IsString()
+  @IsUUID()
   actorId?: string;
 
   @IsOptional()
@@ -24,5 +26,6 @@ export class QueryAuditLogsDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   limit?: number = 20;
 }

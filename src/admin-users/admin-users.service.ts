@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Users } from '../users/entity/user.entity.js';
+import { RecruiterProfileEntities } from '../recruiters/entities/recruiter.profile.entities.js';
+import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import {
   AdminListUserDto,
   PaginationMeta,
@@ -11,6 +13,10 @@ import {
 export class AdminUsersService {
   constructor(
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
+    @InjectRepository(RecruiterProfileEntities)
+    private readonly recruiterRepo: Repository<RecruiterProfileEntities>,
+    @InjectRepository(StudentProfiles)
+    private readonly studentProfileRepo: Repository<StudentProfiles>,
   ) {}
 
   async listUsers(
@@ -32,8 +38,10 @@ export class AdminUsersService {
       qb.andWhere('u.status = :status', { status: query.status });
     }
     if (query.q) {
+      // Escape LIKE wildcards so "_" or "%" in a search match literally.
+      const q = query.q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
       qb.andWhere('(u.email ILIKE :q OR u.fullName ILIKE :q)', {
-        q: `%${query.q}%`,
+        q: `%${q}%`,
       });
     }
     const [users, total] = await qb.getManyAndCount();
@@ -55,6 +63,22 @@ export class AdminUsersService {
     }
     await this.getById(id);
     await this.userRepo.update({ id }, { role });
+
+    // Signup creates a profile for the chosen role; a role change didn't, so a
+    // user promoted to RECRUITER got "Recruiter profile not found" when posting
+    // internships (and a new STUDENT couldn't apply or save anything).
+    if (role === 'RECRUITER' && !(await this.recruiterRepo.existsBy({ userId: id }))) {
+      await this.recruiterRepo.save(
+        this.recruiterRepo.create({
+          userId: id,
+          recruiterId: `REC-${Math.floor(1000 + Math.random() * 9000)}`,
+        }),
+      );
+    }
+    if (role === 'STUDENT' && !(await this.studentProfileRepo.existsBy({ userId: id }))) {
+      await this.studentProfileRepo.save(this.studentProfileRepo.create({ userId: id }));
+    }
+
     return this.getById(id);
   }
 
