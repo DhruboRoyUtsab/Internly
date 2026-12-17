@@ -28,6 +28,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       message = 'A duplicate record already exists with the supplied unique key.';
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
+      // e.g. 401 -> "Unauthorized"; used when the exception carries no `error` label.
+      const statusName = HttpStatus[status] as string | undefined;
+      error = statusName
+        ? statusName.toLowerCase().split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
+        : 'Error';
       const res = exception.getResponse();
       if (typeof res === 'string') {
         message = res;
