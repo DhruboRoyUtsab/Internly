@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -30,7 +31,7 @@ export class SavedInternshipsController {
   @Post(':internshipId')
   save(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('internshipId') internshipId: string,
+    @Param('internshipId', ParseUUIDPipe) internshipId: string,
   ) {
     return this.savedInternshipsService.save(user, internshipId);
   }
@@ -49,7 +50,7 @@ export class SavedInternshipsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('internshipId') internshipId: string,
+    @Param('internshipId', ParseUUIDPipe) internshipId: string,
   ) {
     return this.savedInternshipsService.remove(user, internshipId);
   }

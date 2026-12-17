@@ -25,7 +25,7 @@ export class RecruitersService {
     return profile;
   }
 
-   async updateRecruiterProfile(userId: string, dto: { fullname?: string } & RecruiterProfileDto) {
+  async updateRecruiterProfile(userId: string, dto: RecruiterProfileDto) {
     const profile = await this.recruiterRepo.findOne({
         where: { userId },
         relations: { user: true },
@@ -35,14 +35,18 @@ export class RecruitersService {
         throw new NotFoundException('Recruiter profile not found for this user');
     }
 
-    const { fullname, ...profileData } = dto;
+    const { fullname, ImageUrl, ...profileData } = dto;
 
     if (fullname && profile.user) {
         await this.userRepo.update(profile.user.id, { fullName: fullname });
     }
 
+    // The DTO field is `ImageUrl` but the entity property is `ImageURL`;
+    // passing `ImageUrl` straight to update() made TypeORM throw (500).
     const cleanData = Object.fromEntries(
-        Object.entries(profileData).filter(([_, value]) => value !== undefined)
+        Object.entries({ ...profileData, ImageURL: ImageUrl }).filter(
+            ([, value]) => value !== undefined,
+        ),
     );
 
     if (Object.keys(cleanData).length > 0) {

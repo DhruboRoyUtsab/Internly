@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Query,
   UseGuards,
@@ -47,14 +48,14 @@ export class NotificationsController {
 
   @ApiOperation({ summary: 'Mark a notification as read' })
   @Patch(':id/read')
-  markAsRead(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+  markAsRead(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.notificationsService.markAsRead(user, id);
   }
 
   @ApiOperation({ summary: 'Delete a notification' })
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.notificationsService.remove(user, id);
   }
 }

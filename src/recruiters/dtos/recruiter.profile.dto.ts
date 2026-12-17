@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator';
 
 
 export class RecruiterProfileDto {
@@ -7,7 +7,7 @@ export class RecruiterProfileDto {
     @IsString()
     @MaxLength(100)
     @MinLength(2)
-    fullname:string | null;
+    fullname?: string | null;
 
     @IsOptional()
     @Matches(/^\+?[0-9\s\-()]{7,20}$/, { message: 'phone must be a valid phone number' })

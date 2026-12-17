@@ -6,6 +6,7 @@ import {
   Param,
   UseGuards,
   ParseUUIDPipe,
+  NotFoundException,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { PaymentsService } from './payments.service.js';
@@ -48,7 +49,17 @@ export class PaymentsController {
   }
 
   @Get(':id')
-  async getPaymentById(@Param('id', new ParseUUIDPipe()) id: string) {
-    return await this.paymentsService.findOne(id);
+  @ApiOperation({ summary: 'One of my payments (admins can view any)' })
+  async getPaymentById(
+    @CurrentUser() user: AuthenticatedUserPayload,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const payment = await this.paymentsService.findOne(id);
+    // Any signed-in user could read anyone's payment (and its user record).
+    // Answer 404 rather than 403 so payment ids can't be probed.
+    if (user.role !== 'ADMIN' && payment.userId !== user.id) {
+      throw new NotFoundException(`Payment record with ID "${id}" was not found.`);
+    }
+    return payment;
   }
 }

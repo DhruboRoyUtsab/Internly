@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -48,7 +49,7 @@ export class SavedSearchesController {
 
   @ApiOperation({ summary: 'Get a saved search' })
   @Get(':id')
-  findOne(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+  findOne(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.savedSearchesService.findOne(user, id);
   }
 
@@ -56,7 +57,7 @@ export class SavedSearchesController {
   @Patch(':id')
   update(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateSavedSearchDto,
   ) {
     return this.savedSearchesService.update(user, id, dto);
@@ -65,13 +66,13 @@ export class SavedSearchesController {
   @ApiOperation({ summary: 'Delete a saved search' })
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.savedSearchesService.remove(user, id);
   }
 
   @ApiOperation({ summary: 'Toggle alert for a saved search' })
   @Patch(':id/alert-toggle')
-  toggleAlert(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+  toggleAlert(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.savedSearchesService.toggleAlert(user, id);
   }
 }
