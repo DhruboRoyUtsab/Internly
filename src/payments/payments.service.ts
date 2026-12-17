@@ -3,6 +3,7 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -19,6 +20,17 @@ import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto.js';
 import { QueryPaymentsDto } from './dto/query-payments.dto.js';
 import { RefundPaymentDto } from './dto/refund-payment.dto.js';
 import Stripe from 'stripe';
+
+/**
+ * Newer Stripe API versions moved invoice.subscription to
+ * invoice.parent.subscription_details.subscription; support both.
+ */
+function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const inv = invoice as any;
+  const sub = inv.parent?.subscription_details?.subscription ?? inv.subscription;
+  if (!sub) return null;
+  return typeof sub === 'string' ? sub : (sub.id ?? null);
+}
 
 @Injectable()
 export class PaymentsService {
@@ -93,6 +105,13 @@ export class PaymentsService {
     subscription: Subscription;
     payment: Payment;
   }> {
+    // With a real Stripe key configured this would hand out Premium for free.
+    if (!this.stripeService.isDemoMode) {
+      throw new ForbiddenException(
+        'Demo payments are disabled because real Stripe payments are configured. Use /payments/checkout-session.',
+      );
+    }
+
     let user = await this.userRepository.findOne({ where: { id: userId } });
     if (!user) {
       user = this.userRepository.create({
@@ -383,7 +402,11 @@ export class PaymentsService {
     invoice: Stripe.Invoice,
     queryRunner: any,
   ) {
-    const stripeSubId = (invoice as any).subscription as string;
+    // The first invoice of a new subscription is already recorded by
+    // checkout.session.completed; recording it again double-counts revenue.
+    if ((invoice as any).billing_reason === 'subscription_create') return;
+
+    const stripeSubId = invoiceSubscriptionId(invoice);
     if (!stripeSubId) return;
 
     const subscription = await queryRunner.manager.findOne(Subscription, {
@@ -427,7 +450,7 @@ export class PaymentsService {
     invoice: Stripe.Invoice,
     queryRunner: any,
   ) {
-    const stripeSubId = (invoice as any).subscription as string;
+    const stripeSubId = invoiceSubscriptionId(invoice);
     if (!stripeSubId) return;
 
     const subscription = await queryRunner.manager.findOne(Subscription, {
@@ -545,10 +568,19 @@ export class PaymentsService {
     if (payment.status === PaymentStatus.REFUNDED) {
       throw new BadRequestException('Payment is already fully refunded.');
     }
+    if (
+      payment.status !== PaymentStatus.SUCCEEDED &&
+      payment.status !== PaymentStatus.PARTIALLY_REFUNDED
+    ) {
+      throw new BadRequestException(`Only successful payments can be refunded (status is ${payment.status}).`);
+    }
 
-    const refundAmount = dto.amount ?? Number(payment.amount);
-    if (refundAmount <= 0 || refundAmount > Number(payment.amount)) {
-      throw new BadRequestException(`Refund amount must be between 0.01 and ${payment.amount}`);
+    // Limit by what is left, so repeated partial refunds can't exceed the payment.
+    const alreadyRefunded = Number(payment.refundedAmount ?? 0);
+    const remaining = Math.round((Number(payment.amount) - alreadyRefunded) * 100) / 100;
+    const refundAmount = dto.amount ?? remaining;
+    if (refundAmount <= 0 || refundAmount > remaining) {
+      throw new BadRequestException(`Refund amount must be between 0.01 and ${remaining.toFixed(2)}`);
     }
 
     // Call Stripe to process the refund
@@ -561,9 +593,10 @@ export class PaymentsService {
     }
 
     const oldStatus = payment.status;
-    const isFullRefund = refundAmount >= Number(payment.amount);
+    const totalRefunded = Math.round((alreadyRefunded + refundAmount) * 100) / 100;
+    const isFullRefund = totalRefunded >= Number(payment.amount);
 
-    payment.refundedAmount = Number(payment.refundedAmount) + refundAmount;
+    payment.refundedAmount = totalRefunded;
     payment.status = isFullRefund ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
     payment.refundReason = dto.reason ?? 'Admin requested refund';
 
@@ -577,7 +610,7 @@ export class PaymentsService {
       action: 'PAYMENT_REFUNDED',
       entityName: 'Payment',
       entityId: payment.id,
-      oldValues: { status: oldStatus, refundedAmount: 0 },
+      oldValues: { status: oldStatus, refundedAmount: alreadyRefunded },
       newValues: { status: savedPayment.status, refundedAmount: refundAmount, reason: dto.reason },
     });
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { PaymentsService } from './payments.service.js';
 import { PaymentStatus } from '../common/enums/payment-status.enum.js';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 
 describe('PaymentsService', () => {
   let service: PaymentsService;
@@ -54,6 +54,7 @@ describe('PaymentsService', () => {
     };
 
     mockStripeService = {
+      isDemoMode: true,
       createCheckoutSession: vi.fn().mockResolvedValue({
         sessionId: 'cs_test_123',
         url: 'https://checkout.stripe.test/cs_test_123',
@@ -129,6 +130,58 @@ describe('PaymentsService', () => {
       );
       expect(mockQueryRunner.commitTransaction).toHaveBeenCalled();
       expect(mockQueryRunner.release).toHaveBeenCalled();
+    });
+  });
+
+  describe('processDemoPayment with real Stripe configured', () => {
+    it('refuses to grant free Premium', async () => {
+      mockStripeService.isDemoMode = false;
+      await expect(service.processDemoPayment('student-123', {})).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockDataSource.createQueryRunner).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('invoice.payment_succeeded', () => {
+    it('skips the first invoice (already recorded by checkout.session.completed)', async () => {
+      mockStripeService.constructWebhookEvent.mockReturnValue({
+        id: 'evt_inv_first',
+        type: 'invoice.payment_succeeded',
+        data: { object: { id: 'in_1', billing_reason: 'subscription_create', subscription: 'sub_x' } },
+      });
+      mockStripeEventRepo.findOne.mockResolvedValue(null);
+
+      await service.handleWebhook('raw', 'sig');
+
+      expect(mockQueryRunner.manager.findOne).not.toHaveBeenCalled();
+    });
+
+    it('reads the subscription id from invoice.parent (newer Stripe API) on renewal', async () => {
+      mockStripeService.constructWebhookEvent.mockReturnValue({
+        id: 'evt_inv_renew',
+        type: 'invoice.payment_succeeded',
+        data: {
+          object: {
+            id: 'in_2',
+            billing_reason: 'subscription_cycle',
+            amount_paid: 499,
+            currency: 'usd',
+            parent: { subscription_details: { subscription: 'sub_parent_1' } },
+          },
+        },
+      });
+      mockStripeEventRepo.findOne.mockResolvedValue(null);
+      mockQueryRunner.manager.findOne.mockResolvedValue({ id: 'sub-1', userId: 'student-1' });
+
+      await service.handleWebhook('raw', 'sig');
+
+      expect(mockQueryRunner.manager.findOne).toHaveBeenCalledWith(expect.anything(), {
+        where: { stripeSubscriptionId: 'sub_parent_1' },
+      });
+      expect(mockQueryRunner.manager.save).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 4.99, status: PaymentStatus.SUCCEEDED }),
+      );
     });
   });
 
@@ -211,6 +264,38 @@ describe('PaymentsService', () => {
           actorRole: 'ADMIN',
         }),
       );
+    });
+
+    it('limits partial refunds to what is left and marks the last one REFUNDED', async () => {
+      mockPaymentRepo.findOne.mockResolvedValue({
+        id: 'pay-123',
+        amount: 4.99,
+        refundedAmount: 3,
+        status: PaymentStatus.PARTIALLY_REFUNDED,
+        stripePaymentIntentId: 'pi_test_123',
+      });
+
+      await expect(
+        service.refundPayment('pay-123', { amount: 3 }, 'admin-1'),
+      ).rejects.toThrow(BadRequestException);
+
+      const result = await service.refundPayment('pay-123', {}, 'admin-1');
+      expect(result.refundedAmount).toBe(4.99);
+      expect(result.status).toBe(PaymentStatus.REFUNDED);
+    });
+
+    it('rejects refunding a failed payment', async () => {
+      mockPaymentRepo.findOne.mockResolvedValue({
+        id: 'pay-9',
+        amount: 4.99,
+        refundedAmount: 0,
+        status: PaymentStatus.FAILED,
+      });
+
+      await expect(service.refundPayment('pay-9', {}, 'admin-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockStripeService.processRefund).not.toHaveBeenCalled();
     });
 
     it('should reject refund if payment is already refunded', async () => {

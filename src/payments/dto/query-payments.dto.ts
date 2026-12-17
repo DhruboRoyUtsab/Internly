@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsEnum, IsInt, Min } from 'class-validator';
+import { IsOptional, IsEnum, IsInt, IsUUID, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PaymentStatus } from '../../common/enums/payment-status.enum.js';
 
@@ -8,7 +8,7 @@ export class QueryPaymentsDto {
   status?: PaymentStatus;
 
   @IsOptional()
-  @IsString()
+  @IsUUID()
   userId?: string;
 
   @IsOptional()
@@ -21,5 +21,6 @@ export class QueryPaymentsDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   limit?: number = 20;
 }

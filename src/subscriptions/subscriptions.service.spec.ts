@@ -10,6 +10,7 @@ describe('SubscriptionsService', () => {
   let mockPlanRepo: any;
   let mockPaymentRepo: any;
   let mockAuditLogsService: any;
+  let mockStripeService: any;
 
   beforeEach(() => {
     mockSubRepo = {
@@ -39,11 +40,16 @@ describe('SubscriptionsService', () => {
       log: vi.fn().mockResolvedValue({ id: 'audit-1' }),
     };
 
+    mockStripeService = {
+      cancelSubscription: vi.fn().mockResolvedValue(undefined),
+    };
+
     service = new SubscriptionsService(
       mockSubRepo,
       mockPlanRepo,
       mockPaymentRepo,
       mockAuditLogsService,
+      mockStripeService,
     );
   });
 
@@ -66,6 +72,27 @@ describe('SubscriptionsService', () => {
           actorId: 'student-1',
         }),
       );
+    });
+
+    it('cancels the real Stripe subscription at period end, but not demo ones', async () => {
+      mockSubRepo.findOne.mockResolvedValueOnce({
+        id: 'sub-1',
+        userId: 'student-1',
+        status: SubscriptionStatus.ACTIVE,
+        stripeSubscriptionId: 'sub_real_123',
+      });
+      await service.cancelStudentSubscription('student-1');
+      expect(mockStripeService.cancelSubscription).toHaveBeenCalledWith('sub_real_123', true);
+
+      mockStripeService.cancelSubscription.mockClear();
+      mockSubRepo.findOne.mockResolvedValueOnce({
+        id: 'sub-2',
+        userId: 'student-2',
+        status: SubscriptionStatus.ACTIVE,
+        stripeSubscriptionId: 'sub_demo_999',
+      });
+      await service.cancelStudentSubscription('student-2');
+      expect(mockStripeService.cancelSubscription).not.toHaveBeenCalled();
     });
 
     it('should throw NotFoundException if student has no active subscription', async () => {

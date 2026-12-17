@@ -11,6 +11,7 @@ import { Payment } from '../payments/entities/payment.entity.js';
 import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js';
 import { PaymentStatus } from '../common/enums/payment-status.enum.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { StripeService } from '../payments/stripe.service.js';
 
 @Injectable()
 export class SubscriptionsService {
@@ -24,7 +25,21 @@ export class SubscriptionsService {
     @InjectRepository(Payment)
     private readonly paymentRepository: Repository<Payment>,
     private readonly auditLogsService: AuditLogsService,
+    private readonly stripeService: StripeService,
   ) {}
+
+  /**
+   * Cancelling only in our database left the real Stripe subscription
+   * running, so the student kept being charged (and renewal webhooks
+   * re-activated Premium). Demo subscriptions have no Stripe counterpart.
+   */
+  private async cancelInStripe(subscription: Subscription, atPeriodEnd: boolean): Promise<void> {
+    const stripeId = subscription.stripeSubscriptionId;
+    if (!stripeId || stripeId.startsWith('sub_demo_')) {
+      return;
+    }
+    await this.stripeService.cancelSubscription(stripeId, atPeriodEnd);
+  }
 
   /**
    * Get student's current subscription
@@ -49,6 +64,8 @@ export class SubscriptionsService {
     if (!subscription) {
       throw new NotFoundException('No active Premium subscription found to cancel.');
     }
+
+    await this.cancelInStripe(subscription, true);
 
     subscription.cancelAtPeriodEnd = true;
     subscription.canceledAt = new Date();
@@ -113,6 +130,8 @@ export class SubscriptionsService {
    */
   async cancelAdmin(id: string, adminId: string, adminEmail?: string): Promise<Subscription> {
     const sub = await this.findOneAdmin(id);
+
+    await this.cancelInStripe(sub, false);
 
     sub.status = SubscriptionStatus.CANCELED;
     sub.cancelAtPeriodEnd = false;

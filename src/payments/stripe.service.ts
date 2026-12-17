@@ -24,6 +24,11 @@ export class StripeService {
     }
   }
 
+  /** True when no real Stripe key is configured and payments are simulated. */
+  get isDemoMode(): boolean {
+    return this.isMock || !this.stripe;
+  }
+
   async createCheckoutSession(params: {
     userId: string;
     userEmail: string;
@@ -84,20 +89,25 @@ export class StripeService {
     const webhookSecret =
       this.configService.get<string>('STRIPE_WEBHOOK_SECRET') ?? 'whsec_placeholder';
 
-    if (
-      this.isMock ||
-      !this.stripe ||
-      !signature ||
-      webhookSecret.includes('placeholder') ||
-      webhookSecret.includes('demo')
-    ) {
-      // In demo/test mode: parse payload directly without external signature failure
+    if (this.isMock || !this.stripe) {
+      // Demo mode only: there is no real Stripe account, so accept unsigned JSON.
       try {
         const json = typeof payload === 'string' ? JSON.parse(payload) : JSON.parse(payload.toString('utf-8'));
         return json as Stripe.Event;
       } catch {
         throw new BadRequestException('Invalid JSON payload in demo webhook.');
       }
+    }
+
+    // With a real Stripe key, never trust an unsigned event: previously a
+    // request without the stripe-signature header skipped verification, so
+    // anyone could forge checkout.session.completed and get Premium for free.
+    if (webhookSecret.includes('placeholder') || webhookSecret.includes('demo')) {
+      this.logger.error('STRIPE_WEBHOOK_SECRET is not configured; rejecting webhook.');
+      throw new BadRequestException('Webhook secret is not configured.');
+    }
+    if (!signature) {
+      throw new BadRequestException('Missing stripe-signature header.');
     }
 
     try {
