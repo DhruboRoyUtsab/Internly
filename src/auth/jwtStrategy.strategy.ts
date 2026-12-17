@@ -22,7 +22,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
 
   async validate(payload: JwtPayload): Promise<Users> {
     try {
-      return await this.userService.getUserById(payload.id);
+      const user = await this.userService.getUserById(payload.id);
+      // Suspension must take effect immediately, not when the token expires.
+      if (user.status === 'SUSPENDED') {
+        throw new UnauthorizedException('This account has been suspended');
+      }
+      return user;
     } catch (error) {
       // Token for a deleted user: that is an auth failure (401), not a 404.
       if (error instanceof NotFoundException) {

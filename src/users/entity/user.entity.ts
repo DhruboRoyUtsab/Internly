@@ -53,6 +53,25 @@ export class Users {
   })
   emailVerificationExpiresAt: Date | null;
 
+  // Password reset has its own token so it can't be confused with (or
+  // overwrite) a pending email-verification token.
+  @Column({
+    name: 'password_reset_token_hash',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    select: false,
+  })
+  passwordResetTokenHash: string | null;
+
+  @Column({
+    name: 'password_reset_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+    select: false,
+  })
+  passwordResetExpiresAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

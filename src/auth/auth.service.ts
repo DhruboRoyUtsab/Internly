@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -31,8 +32,13 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { MailService } from '../mail/mail.service.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
+import { escapeHtml } from '../common/utils/escape-html.js';
+
+export const SUSPENDED_STATUS = 'SUSPENDED';
+const SUSPENDED_MESSAGE = 'This account has been suspended. Contact support.';
 
 const TOKEN_EXPIRES_MS = 7 * 24 * 60 * 60 * 1000;
+const RESET_TOKEN_EXPIRES_MS = 60 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
@@ -112,7 +118,7 @@ export class AuthService {
       await this.mailService.send(
         saved.email,
         'Verify your Internly Account',
-        `<p>Hi ${saved.fullName},</p><p>Your Verification Token: </p><p><b>${token}</b></p>`,
+        `<p>Hi ${escapeHtml(saved.fullName)},</p><p>Your Verification Token: </p><p><b>${token}</b></p>`,
       );
     } catch (error) {
       this.logger.warn(
@@ -141,6 +147,7 @@ export class AuthService {
         email: true,
         fullName: true,
         role: true,
+        status: true,
         passwordHash: true,
       },
     });
@@ -151,6 +158,9 @@ export class AuthService {
     const matchPass = await bcrypt.compare(log.password, user.passwordHash);
     if (!matchPass) {
       throw new UnauthorizedException('Invalid Email or Password');
+    }
+    if (user.status === SUSPENDED_STATUS) {
+      throw new ForbiddenException(SUSPENDED_MESSAGE);
     }
     return this.issueToken(user);
   }
@@ -172,6 +182,9 @@ export class AuthService {
 
     if (!user) {
       throw new UnauthorizedException('User no longer exists');
+    }
+    if (user.status === SUSPENDED_STATUS) {
+      throw new ForbiddenException(SUSPENDED_MESSAGE);
     }
     return this.issueToken(user);
   }
@@ -224,15 +237,22 @@ export class AuthService {
           id: user.id,
         },
         {
-          emailVerificationTokenHash: sha256(token),
-          emailVerificationExpiresAt: new Date(Date.now() + TOKEN_EXPIRES_MS),
+          passwordResetTokenHash: sha256(token),
+          passwordResetExpiresAt: new Date(Date.now() + RESET_TOKEN_EXPIRES_MS),
         },
       );
-      await this.mailService.send(
-        user.email,
-        'Reset your password',
-        `<p>Your password reset token:</p><p><b>${token}</b></p>`,
-      );
+      try {
+        await this.mailService.send(
+          user.email,
+          'Reset your password',
+          `<p>Your password reset token:</p><p><b>${token}</b></p>`,
+        );
+      } catch (error) {
+        // Same answer either way, so the response never reveals which emails exist.
+        this.logger.warn(
+          `Password reset email to ${user.email} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
 
     return 'A Reset token has been sent';
@@ -263,23 +283,26 @@ export class AuthService {
     await this.mailService.send(
       user.email,
       'Verify your Internly Account',
-      `<p>Hi ${user.fullName},</p><p>Your Verification Token: </p><p><b>${token}</b></p>`,
+      `<p>Hi ${escapeHtml(user.fullName)},</p><p>Your Verification Token: </p><p><b>${token}</b></p>`,
     );
 
     return 'If that email exists, a verification token has been sent';
   }
 
   async resetPassword(reset: ResetPasswordDto): Promise<string> {
-    const user = await this.userRepo.findOneBy({
-      emailVerificationTokenHash: sha256(reset.token),
+    // The token columns are select:false, so they must be selected explicitly;
+    // otherwise expiresAt is undefined and every token looks expired.
+    const user = await this.userRepo.findOne({
+      where: { passwordResetTokenHash: sha256(reset.token) },
+      select: { id: true, passwordResetExpiresAt: true },
     });
 
     if (!user) {
       throw new BadRequestException('Invalid or Expired Token!');
     }
     if (
-      !user.emailVerificationExpiresAt ||
-      user.emailVerificationExpiresAt < new Date()
+      !user.passwordResetExpiresAt ||
+      user.passwordResetExpiresAt < new Date()
     ) {
       throw new BadRequestException('Reset Token has Expired!');
     }
@@ -290,8 +313,8 @@ export class AuthService {
       },
       {
         passwordHash: await bcrypt.hash(reset.password, 12),
-        emailVerificationTokenHash: null,
-        emailVerificationExpiresAt: null,
+        passwordResetTokenHash: null,
+        passwordResetExpiresAt: null,
       },
     );
     return 'Password has been reset Successfully!';

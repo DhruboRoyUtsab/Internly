@@ -1,3 +1,5 @@
+import { escapeHtml } from '../../common/utils/escape-html.js';
+
 export interface ApplicationSubmittedEmailData {
   studentName: string;
   internshipTitle: string;
@@ -25,15 +27,17 @@ function baseLayout(title: string, bodyHtml: string): string {
   `;
 }
 
+// Names, titles, company names and recruiter notes are user input: escape them
+// so nobody can inject links or markup into emails sent to other users.
 export function applicationSubmittedTemplate(
   data: ApplicationSubmittedEmailData,
 ): string {
   return baseLayout(
     'Application Submitted',
     `
-    <p>Hi ${data.studentName},</p>
-    <p>Your application for <strong>${data.internshipTitle}</strong>
-       at <strong>${data.companyName}</strong> was submitted successfully.</p>
+    <p>Hi ${escapeHtml(data.studentName)},</p>
+    <p>Your application for <strong>${escapeHtml(data.internshipTitle)}</strong>
+       at <strong>${escapeHtml(data.companyName)}</strong> was submitted successfully.</p>
     <p>You can track its status from your Internly dashboard.</p>
     `,
   );
@@ -45,11 +49,11 @@ export function applicationStatusUpdatedTemplate(
   return baseLayout(
     'Application Status Updated',
     `
-    <p>Hi ${data.studentName},</p>
-    <p>The status of your application for <strong>${data.internshipTitle}</strong>
-       at <strong>${data.companyName}</strong> changed to
-       <strong>${data.newStatus}</strong>.</p>
-    ${data.note ? `<p><em>Recruiter note: ${data.note}</em></p>` : ''}
+    <p>Hi ${escapeHtml(data.studentName)},</p>
+    <p>The status of your application for <strong>${escapeHtml(data.internshipTitle)}</strong>
+       at <strong>${escapeHtml(data.companyName)}</strong> changed to
+       <strong>${escapeHtml(data.newStatus)}</strong>.</p>
+    ${data.note ? `<p><em>Recruiter note: ${escapeHtml(data.note)}</em></p>` : ''}
     `,
   );
 }
