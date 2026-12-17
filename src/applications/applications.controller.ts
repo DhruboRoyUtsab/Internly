@@ -4,6 +4,7 @@ import {
   Post,
   Patch,
   Param,
+  ParseUUIDPipe,
   Body,
   Query,
   UseGuards,
@@ -32,7 +33,7 @@ export class ApplicationsController {
   @Post('internships/:internshipId/applications')
   submit(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('internshipId') internshipId: string,
+    @Param('internshipId', ParseUUIDPipe) internshipId: string,
     @Body() dto: CreateApplicationDto,
   ) {
     return this.applicationsService.submitApplication(user, internshipId, dto);
@@ -51,7 +52,7 @@ export class ApplicationsController {
   @Get('applications/:id')
   findApplication(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.applicationsService.findApplicationDetail(user, id);
   }
@@ -60,7 +61,7 @@ export class ApplicationsController {
   @Get('applications/:id/history')
   findApplicationHistory(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.applicationsService.findApplicationHistory(user, id);
   }
@@ -71,7 +72,7 @@ export class ApplicationsController {
   @Get('internships/:internshipId/applications')
   findApplicants(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('internshipId') internshipId: string,
+    @Param('internshipId', ParseUUIDPipe) internshipId: string,
     @Query() query: ApplicationQueryDto,
   ) {
     return this.applicationsService.findInternshipApplications(
@@ -87,7 +88,7 @@ export class ApplicationsController {
   @Patch('applications/:id/status')
   updateStatus(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateApplicationStatusDto,
   ) {
     return this.applicationsService.updateStatus(user, id, dto);
