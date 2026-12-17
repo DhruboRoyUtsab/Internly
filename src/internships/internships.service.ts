@@ -22,8 +22,12 @@ export class InternshipsService {
     });
   }
 
-  async getInternship(id: string): Promise<Internship | null> {
-    return await this.repo.findOne({ where: { id } });
+  async getInternship(id: string): Promise<Internship> {
+    const internship = await this.repo.findOne({ where: { id } });
+    if (!internship) {
+      throw new NotFoundException('Internship not found');
+    }
+    return internship;
   }
 
   async createInternship(userId: string, dto: CreateInternshipDto): Promise<Internship> {
@@ -61,10 +65,17 @@ export class InternshipsService {
     }
 
     const { deadline, ...rest } = dto;
-    await this.repo.update({ id }, {
-      ...rest,
-      ...(deadline !== undefined ? { deadline: new Date(deadline) } : {}),
-    });
+    const changes: Record<string, unknown> = Object.fromEntries(
+      Object.entries(rest).filter(([, value]) => value !== undefined),
+    );
+    if (deadline !== undefined) {
+      changes.deadline = new Date(deadline);
+    }
+
+    // An empty PATCH body would make TypeORM throw UpdateValuesMissingError (500).
+    if (Object.keys(changes).length > 0) {
+      await this.repo.update({ id }, changes);
+    }
 
     return await this.repo.findOne({ where: { id } });
   }

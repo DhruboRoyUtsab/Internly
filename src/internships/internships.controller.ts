@@ -26,7 +26,7 @@ export class InternshipsController {
   }
 
   @Get(':id')
-  async getInternship(@Param('id', ParseUUIDPipe) id: string): Promise<Internship | null> {
+  async getInternship(@Param('id', ParseUUIDPipe) id: string): Promise<Internship> {
     return this.internshipsService.getInternship(id);
   }
 
