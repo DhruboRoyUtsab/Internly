@@ -1,14 +1,20 @@
 import {
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { StudentProfiles } from './entity/student-profile.entity.js';
-import { Not, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Users } from '../users/entity/user.entity.js';
 import { CreateStudentProfileDto } from './dto/create-student-profile.dto.js';
 import { UpdateStudentProfileDto } from './dto/update-student-profile.dto.js';
+import { Application } from '../applications/entities/application.entity.js';
+import { Internship } from '../internships/entities/internship.entity.js';
+import { UserRole } from '../common/enums/userRole.js';
+import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @Injectable()
 export class StudentProfileService {
@@ -16,35 +22,83 @@ export class StudentProfileService {
     @InjectRepository(StudentProfiles)
     private readonly profileRepo: Repository<StudentProfiles>,
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
+    @InjectRepository(Application)
+    private readonly applicationRepo: Repository<Application>,
   ) {}
 
+  /**
+   * Students act on their own profile (userId may be omitted). Admins must
+   * name the student. Anyone else naming another user is refused.
+   */
+  private resolveTargetUserId(viewer: AuthenticatedUser, userId?: string): string {
+    if (viewer.role === UserRole.ADMIN) {
+      if (!userId) {
+        throw new BadRequestException('userId is required when an admin creates a profile');
+      }
+      return userId;
+    }
+    if (userId && userId !== viewer.id) {
+      throw new ForbiddenException('You can only manage your own student profile');
+    }
+    return viewer.id;
+  }
+
+  private async assertCanView(viewer: AuthenticatedUser, profile: StudentProfiles): Promise<void> {
+    if (viewer.role === UserRole.ADMIN || profile.userId === viewer.id) {
+      return;
+    }
+    if (viewer.role === UserRole.RECRUITER) {
+      // Recruiters may see applicants to their own internships only.
+      const applied = await this.applicationRepo
+        .createQueryBuilder('a')
+        .innerJoin(Internship, 'i', 'i.id = a.internshipId')
+        .innerJoin('i.recruiter', 'r')
+        .where('a.studentProfileId = :profileId', { profileId: profile.id })
+        .andWhere('r.userId = :userId', { userId: viewer.id })
+        .getCount();
+      if (applied > 0) {
+        return;
+      }
+    }
+    throw new ForbiddenException('You can only view your own student profile');
+  }
+
+  private assertCanEdit(viewer: AuthenticatedUser, profile: StudentProfiles): void {
+    if (viewer.role !== UserRole.ADMIN && profile.userId !== viewer.id) {
+      throw new ForbiddenException('You can only update your own student profile');
+    }
+  }
+
   async createStudentProfile(
+    viewer: AuthenticatedUser,
     profile: CreateStudentProfileDto,
   ): Promise<StudentProfiles> {
-    const user = await this.userRepo.findOneBy({ id: profile.userId });
+    const userId = this.resolveTargetUserId(viewer, profile.userId);
+    const user = await this.userRepo.findOneBy({ id: userId });
 
     if (!user) {
       throw new NotFoundException('User not Found!');
     }
+    if (user.role !== UserRole.STUDENT) {
+      throw new BadRequestException('Student profiles can only belong to student accounts');
+    }
 
-    const exist = await this.profileRepo.findOneBy({
-      userId: profile.userId,
-    });
+    const { userId: _userId, ...fields } = profile;
+    const updates = Object.fromEntries(
+      Object.entries(fields).filter(([, value]) => value !== undefined),
+    );
+
+    const exist = await this.profileRepo.findOneBy({ userId });
     if (exist) {
-      // Registration now provisions an empty profile, so treat this endpoint
+      // Registration provisions an empty profile, so treat this endpoint
       // as an upsert: fill in / update the existing profile instead of failing.
-      const { userId: _userId, ...updates } = profile;
-      const cleanUpdates = Object.fromEntries(
-        Object.entries(updates).filter(([, value]) => value !== undefined),
-      );
-      if (Object.keys(cleanUpdates).length > 0) {
-        await this.profileRepo.update(exist.id, cleanUpdates);
+      if (Object.keys(updates).length > 0) {
+        await this.profileRepo.update(exist.id, updates);
       }
       return this.getStudentProfileById(exist.id);
     }
-    const newProfile = this.profileRepo.create({ ...profile });
 
-    return this.profileRepo.save(newProfile);
+    return this.profileRepo.save(this.profileRepo.create({ ...updates, userId }));
   }
 
   async getAllStudentProfiles(): Promise<StudentProfiles[]> {
@@ -66,25 +120,54 @@ export class StudentProfileService {
     return profile;
   }
 
+  async getStudentProfileForViewer(
+    viewer: AuthenticatedUser,
+    id: string,
+  ): Promise<StudentProfiles> {
+    const profile = await this.getStudentProfileById(id);
+    await this.assertCanView(viewer, profile);
+    return profile;
+  }
+
+  async getMyStudentProfile(viewer: AuthenticatedUser): Promise<StudentProfiles> {
+    const profile = await this.profileRepo.findOne({
+      where: { userId: viewer.id },
+      relations: { user: true },
+    });
+    if (!profile) {
+      throw new NotFoundException('Student profile not found!');
+    }
+    return profile;
+  }
+
   async updateStudentProfile(
+    viewer: AuthenticatedUser,
     id: string,
     updateProfile: UpdateStudentProfileDto,
   ): Promise<StudentProfiles> {
     const profile = await this.getStudentProfileById(id);
+    this.assertCanEdit(viewer, profile);
 
-    if (updateProfile.userId && updateProfile.userId !== profile.userId) {
+    const { userId, ...fields } = updateProfile;
+    if (userId && userId !== profile.userId) {
       throw new ConflictException('User ID can not be Changed!!');
     }
 
-    await this.profileRepo.update(id, updateProfile);
+    const updates = Object.fromEntries(
+      Object.entries(fields).filter(([, value]) => value !== undefined),
+    );
+    if (Object.keys(updates).length > 0) {
+      await this.profileRepo.update(id, updates);
+    }
     return this.getStudentProfileById(id);
   }
 
   async replaceStudentProfile(
+    viewer: AuthenticatedUser,
     id: string,
     updateProfile: UpdateStudentProfileDto,
   ): Promise<StudentProfiles> {
-    return this.updateStudentProfile(id, updateProfile);
+    return this.updateStudentProfile(viewer, id, updateProfile);
   }
 
   async deleteStudentProfile(id: string): Promise<string> {

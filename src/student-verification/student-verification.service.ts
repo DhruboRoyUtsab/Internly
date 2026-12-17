@@ -1,11 +1,15 @@
 import {
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { StudentVerifications } from './entity/student-verification.entity.js';
-import { Not, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
+import { UserRole } from '../common/enums/userRole.js';
+import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { Users } from '../users/entity/user.entity.js';
 import { CreateStudentVerificationDto } from './dto/create-student-verification.dto.js';
 import { ReviewStudentVerificationDto } from './dto/review-student-verification.dto.js';
@@ -17,17 +21,40 @@ export class StudentVerificationService {
     private readonly verifyRepo: Repository<StudentVerifications>,
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
   ) {}
+  /** Students act for themselves; admins may act for anyone (userId required). */
+  private resolveTargetUserId(viewer: AuthenticatedUser, userId?: string): string {
+    if (viewer.role === UserRole.ADMIN) {
+      if (!userId) {
+        throw new BadRequestException('userId is required when an admin submits a verification');
+      }
+      return userId;
+    }
+    if (userId && userId !== viewer.id) {
+      throw new ForbiddenException('You can only submit a verification request for yourself');
+    }
+    return viewer.id;
+  }
+
+  private assertOwnerOrAdmin(viewer: AuthenticatedUser, userId: string): void {
+    if (viewer.role !== UserRole.ADMIN && viewer.id !== userId) {
+      throw new ForbiddenException('You can only view your own verification request');
+    }
+  }
+
   async createStudentVerification(
+    viewer: AuthenticatedUser,
     verification: CreateStudentVerificationDto,
   ): Promise<StudentVerifications> {
-    const user = await this.userRepo.findOneBy({ id: verification.userId });
+    const userId = this.resolveTargetUserId(viewer, verification.userId);
+    const user = await this.userRepo.findOneBy({ id: userId });
     if (!user) {
       throw new NotFoundException('User not Found!');
     }
+    if (user.role !== UserRole.STUDENT) {
+      throw new BadRequestException('Only student accounts can be verified');
+    }
 
-    const exist = await this.verifyRepo.findOneBy({
-      userId: verification.userId,
-    });
+    const exist = await this.verifyRepo.findOneBy({ userId });
 
     if (exist && exist.status !== 'REJECTED') {
       throw new ConflictException(
@@ -50,8 +77,28 @@ export class StudentVerificationService {
       );
       return this.getStudentVerificationById(exist.id);
     }
-    const newVerification = this.verifyRepo.create({ ...verification });
+    const newVerification = this.verifyRepo.create({
+      userId,
+      documentUrl: verification.documentUrl,
+    });
     return this.verifyRepo.save(newVerification);
+  }
+
+  async getStudentVerificationForViewer(
+    viewer: AuthenticatedUser,
+    id: string,
+  ): Promise<StudentVerifications> {
+    const verify = await this.getStudentVerificationById(id);
+    this.assertOwnerOrAdmin(viewer, verify.userId);
+    return verify;
+  }
+
+  async getVerificationByUserForViewer(
+    viewer: AuthenticatedUser,
+    userId: string,
+  ): Promise<StudentVerifications> {
+    this.assertOwnerOrAdmin(viewer, userId);
+    return this.getVerificationByUser(userId);
   }
 
   async getAllStudentVerifications(): Promise<StudentVerifications[]> {

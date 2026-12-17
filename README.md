@@ -102,8 +102,10 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Current user | `GET /users/me` | Signed in |
 | Internships | `/internships` (list, get, create, update, delete). `PATCH` accepts `status: INACTIVE` to close one. | Recruiter (own) / admin |
 | Recruiter profile | `GET/PATCH /recruiters/profile/:userId` | That recruiter / admin |
-| Student profile | `/student-profile` | See notes below |
-| Student verification | `/student-verification`, `PATCH /student-verification/:id/review` | Review: admin |
+| Student profile | `POST /student-profile`, `GET /student-profile/me`, `GET/PATCH/PUT /student-profile/:id` | Owning student / admin. A recruiter can `GET` a profile if that student applied to one of their internships. |
+| Student profile admin | `GET /student-profile`, `DELETE /student-profile/:id`, `DELETE /student-profile/soft/:id` | Admin |
+| Student verification | `POST /student-verification`, `GET /student-verification/me`, `GET /student-verification/:id`, `GET /student-verification/user/:userId` | Owning student / admin |
+| Verification admin | `GET /student-verification`, `PATCH /student-verification/:id/review`, `DELETE` routes | Admin |
 | Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/:id`, `GET /applications/:id/history` | Students |
 | Applicant management | `GET /internships/:id/applications`, `PATCH /applications/:id/status` | Owning recruiter (listing also admin) |
 | Saved internships | `/saved-internships` | Students |
@@ -123,7 +125,7 @@ See Swagger UI for request bodies and response shapes.
 
 - Premium-only (`PREMIUM_EXCLUSIVE`) internships can be applied to only by students with active Premium.
 - Malformed ids in route parameters return `400`, not `500`.
-- `/student-profile` and the non-review `/student-verification` routes currently have no authentication guard.
+- When creating a student profile or verification request, `userId` is optional for students (it defaults to the logged-in student; another user's id is rejected) and required for admins.
 
 ## Tests
 

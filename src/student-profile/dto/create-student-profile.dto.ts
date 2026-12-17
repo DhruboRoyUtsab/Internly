@@ -1,7 +1,6 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsInt,
-  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
@@ -12,10 +11,13 @@ import {
 import { Type } from 'class-transformer';
 
 export class CreateStudentProfileDto {
-  @ApiProperty({ example: '<uuid of the user this profile belongs to>' })
-  @IsNotEmpty()
+  @ApiPropertyOptional({
+    example: '<uuid of the student user>',
+    description: 'Students can omit it (defaults to themselves). Required for admins.',
+  })
+  @IsOptional()
   @IsUUID()
-  userId: string;
+  userId?: string;
 
   @ApiPropertyOptional({ example: 'Metropolitan University' })
   @IsOptional()
