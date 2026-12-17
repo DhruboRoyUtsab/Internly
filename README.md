@@ -68,8 +68,13 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 
 - Registering a student or recruiter also creates their empty profile.
 - A verification token is emailed at signup. If the email fails, the account is still created; use `POST /auth/resend-verification`.
+- Password reset tokens (`POST /auth/forgot-password`) are separate from email-verification tokens and expire after 1 hour.
+- Suspended users (`PATCH /admin/users/:id/suspend`) cannot log in or refresh, and their existing access tokens stop working immediately.
+- Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
 - Students must be approved through student verification before they can apply.
-- Premium is active while a student has an `ACTIVE` subscription whose period has not ended. `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment.
+- Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
+  - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
+  - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
 
 ## API overview
 
