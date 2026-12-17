@@ -3,6 +3,7 @@ import {
   ConflictException,
   HttpException,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -35,6 +36,8 @@ const TOKEN_EXPIRES_MS = 7 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
     @InjectRepository(RecruiterProfileEntities)
@@ -57,48 +60,68 @@ export class AuthService {
     }
 
     const token = randomToken();
+    let saved: Users;
     try {
-      const user = this.userRepo.create({
-        fullName: reg.fullName,
-        email: reg.email.toLowerCase(),
-        passwordHash: await bcrypt.hash(reg.password, 12),
-        role,
-        emailVerificationTokenHash: sha256(token),
-        emailVerificationExpiresAt: new Date(Date.now() + TOKEN_EXPIRES_MS),
+      const passwordHash = await bcrypt.hash(reg.password, 12);
+      // User and profile are created together, so a failed profile insert
+      // cannot leave behind a user without a profile.
+      saved = await this.userRepo.manager.transaction(async (em) => {
+        const user = await em.save(
+          em.create(Users, {
+            fullName: reg.fullName,
+            email: reg.email.toLowerCase(),
+            passwordHash,
+            role,
+            emailVerificationTokenHash: sha256(token),
+            emailVerificationExpiresAt: new Date(Date.now() + TOKEN_EXPIRES_MS),
+          }),
+        );
+
+        if (role === 'RECRUITER') {
+          await em.save(
+            em.create(RecruiterProfileEntities, {
+              userId: user.id,
+              recruiterId: `REC-${Math.floor(1000 + Math.random() * 9000)}`,
+            }),
+          );
+        }
+
+        if (role === 'STUDENT') {
+          await em.save(em.create(StudentProfiles, { userId: user.id }));
+        }
+
+        return user;
       });
-      const saved = await this.userRepo.save(user);
-
-      if (role === 'RECRUITER') {
-        const recruiterProfile = this.recruiterRepo.create({
-          userId: saved.id,
-          recruiterId: `REC-${Math.floor(1000 + Math.random() * 9000)}`,
-        });
-        await this.recruiterRepo.save(recruiterProfile);
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
       }
+      this.logger.error(
+        `Registration failed for ${reg.email.toLowerCase()}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+      throw new BadRequestException(
+        'Failed to register user due to DB Error!!!',
+      );
+    }
 
-      if (role === 'STUDENT') {
-        const studentProfile = this.studentProfileRepo.create({
-          userId: saved.id,
-        });
-        await this.studentProfileRepo.save(studentProfile);
-      }
-
+    // The account already exists at this point. A mail outage must not turn
+    // into a failed registration (the client would retry and hit 409); the
+    // user can request a new token via POST /auth/resend-verification.
+    try {
       await this.mailService.send(
         saved.email,
         'Verify your Internly Account',
         `<p>Hi ${saved.fullName},</p><p>Your Verification Token: </p><p><b>${token}</b></p>`,
       );
-
-      const { passwordHash: _hash, ...safeUser } = saved;
-      return safeUser as Users;
     } catch (error) {
-      if (error instanceof HttpException) {
-        throw error;
-      }
-      throw new BadRequestException(
-        'Failed to register user due to DB Error!!!',
+      this.logger.warn(
+        `Verification email to ${saved.email} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+
+    const { passwordHash: _hash, ...safeUser } = saved;
+    return safeUser as Users;
   }
   async registerStudent(stu: RegisterStudentDto): Promise<Users> {
     return this.register(stu, 'STUDENT');
