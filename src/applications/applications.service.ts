@@ -13,6 +13,8 @@ import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
 import { ApplicationQueryDto } from './dto/application-query.dto.js';
 import { Internship } from '../internships/entities/internship.entity.js';
+import { InternshipVisibility } from '../internships/enums/internships.enum.js';
+import { PremiumEntitlementService } from '../subscriptions/premium-entitlement.service.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { StudentVerifications } from '../student-verification/entity/student-verification.entity.js';
 import { Notification } from '../notifications/entities/notification.entity.js';
@@ -38,6 +40,7 @@ export class ApplicationsService {
     private readonly notificationsRepository: Repository<Notification>,
     private readonly dataSource: DataSource,
     private readonly emailIntegrationService: EmailIntegrationService,
+    private readonly entitlementService: PremiumEntitlementService,
   ) {}
 
   async submitApplication(
@@ -79,9 +82,12 @@ export class ApplicationsService {
       throw new ConflictException('The application deadline has passed.');
     }
 
-    if (internship.visibility === 'PREMIUM_EXCLUSIVE') {
+    if (
+      internship.visibility === InternshipVisibility.PREMIUM_EXCLUSIVE &&
+      !(await this.entitlementService.isStudentPremium(user.id))
+    ) {
       throw new ForbiddenException(
-        'Premium eligibility checks are not integrated yet. Premium-exclusive internships cannot be applied for.',
+        'This internship is exclusive to students with an active Premium subscription.',
       );
     }
 
@@ -196,7 +202,7 @@ export class ApplicationsService {
       if (!internship) {
         throw new NotFoundException('Internship not found.');
       }
-      if (internship.recruiter?.recruiterId !== user.id) {
+      if (internship.recruiter?.userId !== user.id) {
         throw new ForbiddenException(
           'You can only view applicants for your own internships.',
         );
@@ -244,7 +250,7 @@ export class ApplicationsService {
     if (!internship) {
       throw new NotFoundException('Internship not found.');
     }
-    if (internship.recruiter?.recruiterId !== user.id) {
+    if (internship.recruiter?.userId !== user.id) {
       throw new ForbiddenException(
         'You can only manage applications for your own internships.',
       );
@@ -340,7 +346,7 @@ export class ApplicationsService {
     }
 
     if (user.role === UserRole.RECRUITER) {
-      if (internship.recruiter?.recruiterId !== user.id) {
+      if (internship.recruiter?.userId !== user.id) {
         throw new ForbiddenException(
           'You can only view applications for your own internships.',
         );

@@ -9,6 +9,7 @@ import { StudentProfiles } from '../student-profile/entity/student-profile.entit
 import { StudentVerifications } from '../student-verification/entity/student-verification.entity.js';
 import { Notification } from '../notifications/entities/notification.entity.js';
 import { EmailIntegrationModule } from '../email-integration/email-integration.module.js';
+import { SubscriptionsModule } from '../subscriptions/subscriptions.module.js';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { EmailIntegrationModule } from '../email-integration/email-integration.m
       Notification,
     ]),
     EmailIntegrationModule,
+    SubscriptionsModule,
   ],
   controllers: [ApplicationsController],
   providers: [ApplicationsService],
