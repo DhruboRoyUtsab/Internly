@@ -54,9 +54,14 @@ export class StudentVerificationService {
       throw new BadRequestException('Only student accounts can be verified');
     }
 
-    const exist = await this.verifyRepo.findOneBy({ userId });
+    // user_id is unique even for soft-deleted rows, so a hidden request must be
+    // found here and reused. Inserting a second row would fail with a 409.
+    const exist = await this.verifyRepo.findOne({
+      where: { userId },
+      withDeleted: true,
+    });
 
-    if (exist && exist.status !== 'REJECTED') {
+    if (exist && !exist.deleteAt && exist.status !== 'REJECTED') {
       throw new ConflictException(
         'This user already has a verification request!',
       );
@@ -73,6 +78,7 @@ export class StudentVerificationService {
           adminNote: null,
           reviewedBy: null,
           reviewedAt: null,
+          deleteAt: null,
         },
       );
       return this.getStudentVerificationById(exist.id);

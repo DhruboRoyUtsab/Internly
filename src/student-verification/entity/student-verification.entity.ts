@@ -45,5 +45,5 @@ export class StudentVerifications {
   updatedAt: Date;
 
   @DeleteDateColumn({ name: 'deleted_at', type: 'timestamptz' })
-  deleteAt: Date;
+  deleteAt: Date | null;
 }
