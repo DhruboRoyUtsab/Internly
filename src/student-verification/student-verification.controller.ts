@@ -14,11 +14,11 @@ import { StudentVerificationService } from './student-verification.service.js';
 import { CreateStudentVerificationDto } from './dto/create-student-verification.dto.js';
 import { StudentVerifications } from './entity/student-verification.entity.js';
 import { ReviewStudentVerificationDto } from './dto/review-student-verification.dto.js';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { UserRole } from '../common/enums/userRole.js';
-import { CurrentUser } from '../common/decorators/currentUser.decotaror.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @ApiTags('Student Verifications')

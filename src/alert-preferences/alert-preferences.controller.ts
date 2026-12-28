@@ -3,8 +3,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { AlertPreferencesService } from './alert-preferences.service.js';
 import { UpdateAlertPreferenceDto } from './dto/update-alert-preference.dto.js';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { CurrentUser } from '../common/decorators/currentUser.decotaror.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @ApiTags('Alert Preferences')

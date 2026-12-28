@@ -8,7 +8,7 @@ import {
   WorkMode,
 } from './enums/internships.enum.js';
 import { PublicAccessTier } from './public-internship.view.js';
-import { UserRole } from '../common/enums/userRole.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
 
 const internship = () => ({
   id: '11111111-1111-4111-8111-111111111111',

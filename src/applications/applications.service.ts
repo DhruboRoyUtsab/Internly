@@ -21,7 +21,7 @@ import { Notification } from '../notifications/entities/notification.entity.js';
 import { EmailIntegrationService } from '../email-integration/email-integration.service.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { APPLICATION_STATUS_TRANSITIONS } from './constants/application-status.constant.js';
-import { UserRole } from '../common/enums/userRole.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
 
 @Injectable()
 export class ApplicationsService {

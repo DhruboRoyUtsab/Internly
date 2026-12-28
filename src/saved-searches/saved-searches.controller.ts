@@ -18,8 +18,8 @@ import { SavedSearchesService } from './saved-searches.service.js';
 import { CreateSavedSearchDto } from './dto/create-saved-search.dto.js';
 import { UpdateSavedSearchDto } from './dto/update-saved-search.dto.js';
 import { SavedSearchQueryDto } from './dto/saved-search-query.dto.js';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { CurrentUser } from '../common/decorators/currentUser.decotaror.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @ApiTags('Saved Searches')

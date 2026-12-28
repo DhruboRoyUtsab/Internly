@@ -8,7 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { StudentVerifications } from './entity/student-verification.entity.js';
 import { Repository } from 'typeorm';
-import { UserRole } from '../common/enums/userRole.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { Users } from '../users/entity/user.entity.js';
 import { CreateStudentVerificationDto } from './dto/create-student-verification.dto.js';

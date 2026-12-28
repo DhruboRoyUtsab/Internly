@@ -2,7 +2,7 @@ import { Controller, Delete, Get, Param, ParseUUIDPipe, Req, UseGuards } from '@
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UsersService } from './users.service.js';
 import { Users } from './entity/user.entity.js';
-import { JwtGuard } from '../auth/jwtGuard.guard.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 
@@ -13,7 +13,7 @@ export class UsersController {
 
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Own user account (from the JWT token)' })
-  @UseGuards(JwtGuard)
+  @UseGuards(JwtAuthGuard)
   @Get('me')
   me(@Req() req: { user: Users }): Users {
     return req.user;
@@ -21,7 +21,7 @@ export class UsersController {
 
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Hard delete a user (admin only)' })
-  @UseGuards(JwtGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Delete(':id')
   deleteUser(@Param('id', ParseUUIDPipe) id: string): Promise<string> {
@@ -30,7 +30,7 @@ export class UsersController {
 
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Soft delete a user (admin only)' })
-  @UseGuards(JwtGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Delete('soft/:id')
   deleteUserSoft(@Param('id', ParseUUIDPipe) id: string): Promise<string> {

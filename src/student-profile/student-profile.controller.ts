@@ -15,11 +15,11 @@ import { StudentProfileService } from './student-profile.service.js';
 import { CreateStudentProfileDto } from './dto/create-student-profile.dto.js';
 import { StudentProfiles } from './entity/student-profile.entity.js';
 import { UpdateStudentProfileDto } from './dto/update-student-profile.dto.js';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { UserRole } from '../common/enums/userRole.js';
-import { CurrentUser } from '../common/decorators/currentUser.decotaror.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @ApiTags('Student Profiles')

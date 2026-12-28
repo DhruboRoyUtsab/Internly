@@ -15,11 +15,11 @@ import { ApplicationsService } from './applications.service.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
 import { ApplicationQueryDto } from './dto/application-query.dto.js';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { CurrentUser } from '../common/decorators/currentUser.decotaror.js';
-import { UserRole } from '../common/enums/userRole.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @ApiTags('Applications')

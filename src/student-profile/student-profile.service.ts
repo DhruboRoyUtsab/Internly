@@ -13,7 +13,7 @@ import { CreateStudentProfileDto } from './dto/create-student-profile.dto.js';
 import { UpdateStudentProfileDto } from './dto/update-student-profile.dto.js';
 import { Application } from '../applications/entities/application.entity.js';
 import { Internship } from '../internships/entities/internship.entity.js';
-import { UserRole } from '../common/enums/userRole.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @Injectable()

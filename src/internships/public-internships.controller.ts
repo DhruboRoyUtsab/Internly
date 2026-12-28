@@ -14,7 +14,7 @@ import {
 import { InternshipsService } from './internships.service.js';
 import { PublicInternshipQueryDto } from './dtos/public-internship-query.dto.js';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard.js';
-import { CurrentUser } from '../common/decorators/currentUser.decotaror.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 const ACCESS_NOTE =

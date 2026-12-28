@@ -24,7 +24,7 @@ import {
 import { RecruitersService } from '../recruiters/recruiters.service.js';
 import { PremiumEntitlementService } from '../subscriptions/premium-entitlement.service.js';
 import { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
-import { UserRole } from '../common/enums/userRole.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
 
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);

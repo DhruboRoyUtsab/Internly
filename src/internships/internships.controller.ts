@@ -2,10 +2,10 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGu
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { InternshipsService } from './internships.service.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { UserRole } from '../common/enums/userRole.js';
-import { CurrentUser } from '../common/decorators/currentUser.decotaror.js';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../common/guards/roles.guard.js';
 import { CreateInternshipDto } from './dtos/create.internship.dto.js';
 import { UpdateInternshipDto } from './dtos/update.internship.dto.js';
 import { Internship } from './entities/internship.entity.js';
