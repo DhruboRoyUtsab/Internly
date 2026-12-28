@@ -9,6 +9,10 @@ import { UsersModule } from '../users/users.module.js';
 import { JwtModule } from '@nestjs/jwt';
 import { JwtStrategy } from './jwtStrategy.strategy.js';
 import { MailModule } from '../mail/mail.module.js';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { Session } from './entity/session.entity.js';
+import { SessionsService } from './sessions.service.js';
+import { throttlerOptions } from './auth-throttle.js';
 
 @Module({
   imports: [
@@ -16,12 +20,14 @@ import { MailModule } from '../mail/mail.module.js';
       Users,
       RecruiterProfileEntities,
       StudentProfiles,
+      Session,
     ]),
     UsersModule,
     MailModule,
     JwtModule.register({}),
+    ThrottlerModule.forRoot(throttlerOptions),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, SessionsService],
 })
 export class AuthModule {}

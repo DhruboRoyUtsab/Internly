@@ -12,10 +12,11 @@ import { Users } from '../users/entity/user.entity.js';
 import { RecruiterProfileEntities } from '../recruiters/entities/recruiter.profile.entities.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { Repository } from 'typeorm';
-import { JwtService } from '@nestjs/jwt';
+import { JsonWebTokenError, JwtService } from '@nestjs/jwt';
 import { RegisterStudentDto } from './dto/register-student.dto.js';
 import { RegisterRecruiterDto } from './dto/register-recruiter.dto.js';
 import bcrypt from 'bcrypt';
+import { randomUUID } from 'crypto';
 import { LoginDto } from './dto/login.dto.js';
 import {
   ACCESS_TOKEN_EXPIRES,
@@ -33,6 +34,7 @@ import { MailService } from '../mail/mail.service.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { escapeHtml } from '../common/utils/escape-html.js';
+import { SessionsService } from './sessions.service.js';
 
 export const SUSPENDED_STATUS = 'SUSPENDED';
 const SUSPENDED_MESSAGE = 'This account has been suspended. Contact support.';
@@ -52,6 +54,7 @@ export class AuthService {
     private readonly studentProfileRepo: Repository<StudentProfiles>,
     private readonly jwtService: JwtService,
     private readonly mailService: MailService,
+    private readonly sessions: SessionsService,
   ) {}
 
   private async register(
@@ -162,7 +165,11 @@ export class AuthService {
     if (user.status === SUSPENDED_STATUS) {
       throw new ForbiddenException(SUSPENDED_MESSAGE);
     }
-    return this.issueToken(user);
+
+    const sid = randomUUID();
+    const { tokens, expiresAt } = this.issueToken(user, sid);
+    await this.sessions.open(sid, user.id, expiresAt);
+    return tokens;
   }
 
   async refreshToken(
@@ -177,6 +184,9 @@ export class AuthService {
     } catch {
       throw new UnauthorizedException('Invalid or Expired Refresh Token!');
     }
+    if (!payload.sid) {
+      throw new UnauthorizedException('This session has ended. Please log in again');
+    }
 
     const user = await this.userRepo.findOneBy({ id: payload.id });
 
@@ -186,7 +196,28 @@ export class AuthService {
     if (user.status === SUSPENDED_STATUS) {
       throw new ForbiddenException(SUSPENDED_MESSAGE);
     }
-    return this.issueToken(user);
+
+    const { tokens, expiresAt } = this.issueToken(user, payload.sid);
+    if (!(await this.sessions.extend(payload.sid, user.id, expiresAt))) {
+      throw new UnauthorizedException('This session has ended. Please log in again');
+    }
+    return tokens;
+  }
+
+  /**
+   * Ends the session the refresh token belongs to; its access tokens stop working too.
+   * Always succeeds: if the token is invalid or expired there is nothing left to end.
+   */
+  async logout(ref: RefreshTokenDto): Promise<string> {
+    try {
+      const { sid } = this.jwtService.verify<JwtPayload>(ref.refreshToken, {
+        secret: REFRESH_TOKEN_SECRET,
+      });
+      await this.sessions.close(sid);
+    } catch (error) {
+      if (!(error instanceof JsonWebTokenError)) throw error;
+    }
+    return 'Logged out Successfully';
   }
 
   async verifyEmail(mail: VerifyEmailDto): Promise<{ email: string }> {
@@ -317,12 +348,15 @@ export class AuthService {
         passwordResetExpiresAt: null,
       },
     );
+    // Whoever knew the old password must not stay signed in.
+    await this.sessions.closeAll(user.id);
     return 'Password has been reset Successfully!';
   }
 
   async changePassword(
     change: ChangePasswordDto,
     user: Users,
+    sessionId: string,
   ): Promise<string> {
     const found = await this.userRepo.findOne({
       where: { id: user.id },
@@ -348,15 +382,20 @@ export class AuthService {
       { id: found.id },
       { passwordHash: await bcrypt.hash(change.newPassword, 12) },
     );
+    // Sign out every other device; the one making the change stays signed in.
+    await this.sessions.closeAll(found.id, sessionId);
 
     return 'Password updated Successfully';
   }
 
-  private issueToken(user: Users): {
-    accessToken: string;
-    refreshToken: string;
+  private issueToken(
+    user: Users,
+    sid: string,
+  ): {
+    tokens: { accessToken: string; refreshToken: string };
+    expiresAt: Date;
   } {
-    const payload: JwtPayload = { id: user.id, email: user.email };
+    const payload: JwtPayload = { id: user.id, email: user.email, sid };
 
     const accessToken = this.jwtService.sign(payload, {
       secret: ACCESS_TOKEN_SECRET,
@@ -368,6 +407,7 @@ export class AuthService {
       expiresIn: REFRESH_TOKEN_EXPIRES,
     });
 
-    return { accessToken, refreshToken };
+    const { exp } = this.jwtService.decode<{ exp: number }>(refreshToken);
+    return { tokens: { accessToken, refreshToken }, expiresAt: new Date(exp * 1000) };
   }
 }

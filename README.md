@@ -37,12 +37,14 @@ cp .env.example .env   # then edit the values
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection. Create the database first. |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing secrets. Use long random values. |
 | `JWT_ACCESS_EXPIRES`, `JWT_REFRESH_EXPIRES` | Token lifetimes (e.g. `15m`, `7d`) |
+| `FRONTEND_URL` | Browser origins allowed by CORS, separated by commas (default `http://localhost:3001`) |
+| `TRUST_PROXY` | Proxies whose `X-Forwarded-For` header is believed (default `loopback`). Rate limits need it to see the real client address. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Outgoing mail. Without `SMTP_HOST`, mails are printed to the console. |
 | `STRIPE_SECRET_KEY` | Stripe key. Empty, or containing `demo` / `placeholder` (e.g. `sk_test_demo_mode`), switches to the built-in payment simulation. |
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME` | Credentials for the admin seed script |
 
-The currency comes from the subscription plan. The checkout success URL comes from the request body and defaults to `http://localhost:5173/payment/success`. `PAYMENT_MODE`, `STRIPE_CURRENCY` and `FRONTEND_URL` in `.env.example` are not read by the app.
+The currency comes from the subscription plan. The checkout success URL comes from the request body and defaults to `http://localhost:5173/payment/success`. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
 
 ### Run
 
@@ -69,6 +71,8 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Registering a student or recruiter also creates their empty profile.
 - A verification token is emailed at signup. If the email fails, the account is still created; use `POST /auth/resend-verification`.
 - Password reset tokens (`POST /auth/forgot-password`) are separate from email-verification tokens and expire after 1 hour.
+- Each login is a session. `POST /auth/logout` with the refresh token ends it, and its access tokens stop working immediately. A password reset ends every session; a password change ends all but the current one.
+- Login and registration allow 5 attempts per minute for one email and address, and 30 per address. Routes that send an email allow 3 per email every 15 minutes. Beyond that they return `429`.
 - Suspended users (`PATCH /admin/users/:id/suspend`) cannot log in or refresh, and their existing access tokens stop working immediately.
 - Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
 - Students must be approved through student verification before they can apply.
@@ -103,7 +107,7 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 
 | Area | Paths | Who |
 |---|---|---|
-| Auth | `/auth/register/student`, `/auth/register/recruiter`, `/auth/login`, `/auth/refresh`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/change-password` | Anyone |
+| Auth | `/auth/register/student`, `/auth/register/recruiter`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/change-password` | Anyone |
 | Current user | `GET /users/me` | Signed in |
 | Internships | `/internships` (list, get, create, update, delete). `PATCH` accepts `status: INACTIVE` to close one. | Recruiter (own) / admin |
 | Recruiter profile | `GET/PATCH /recruiters/profile/:userId` | That recruiter / admin |
