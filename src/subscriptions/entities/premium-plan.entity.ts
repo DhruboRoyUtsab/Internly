@@ -17,7 +17,9 @@ export class PremiumPlan {
   @Column({ type: 'text', nullable: true })
   description: string | null;
 
-  @Column({ type: 'decimal', precision: 10, scale: 2, default: 4.99 })
+  // As SQL: TypeORM never recognises a plain 4.99 as already set, so it would
+  // appear in every generated migration.
+  @Column({ type: 'decimal', precision: 10, scale: 2, default: () => '4.99' })
   price: number;
 
   @Column({ type: 'varchar', length: 10, default: 'USD' })
