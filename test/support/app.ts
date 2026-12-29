@@ -1,0 +1,149 @@
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { PGlite } from '@electric-sql/pglite';
+import { uuid_ossp } from '@electric-sql/pglite/contrib/uuid_ossp';
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+
+const PASSWORD = 'Str0ngPass1';
+
+interface Mail {
+  to: string;
+  subject: string;
+  html: string;
+}
+
+interface Options {
+  token?: string;
+  body?: object;
+  /** Sent as a multipart form, in the field `document`. */
+  file?: { name: string; data: Buffer };
+  /** Client address. By default every call has its own, so rate limits stay out of the way. */
+  from?: string;
+}
+
+export interface Account {
+  id: string;
+  email: string;
+  password: string;
+  accessToken: string;
+  refreshToken: string;
+}
+
+export type TestApp = Awaited<ReturnType<typeof startApp>>;
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.on('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * The real application on its own Postgres, which runs in memory and is gone afterwards.
+ * Mail is collected in `mails` and Stripe stays in demo mode.
+ */
+export async function startApp() {
+  const db = await PGlite.create({ extensions: { uuid_ossp } });
+  const port = await freePort();
+  const database = new PGLiteSocketServer({ db, port, host: '127.0.0.1', maxConnections: 20 });
+  await database.start();
+
+  // AppModule reads these when it is imported, so the import comes after them. Values set
+  // here win over .env. That keeps the tests away from the developer's own database.
+  Object.assign(process.env, {
+    DB_HOST: '127.0.0.1',
+    DB_PORT: String(port),
+    DB_USERNAME: 'postgres',
+    DB_PASSWORD: 'postgres',
+    DB_NAME: 'postgres',
+    JWT_ACCESS_SECRET: 'e2e-access',
+    JWT_REFRESH_SECRET: 'e2e-refresh',
+    JWT_ACCESS_EXPIRES: '15m',
+    JWT_REFRESH_EXPIRES: '7d',
+    SMTP_HOST: '',
+    STRIPE_SECRET_KEY: 'sk_test_demo_mode',
+    TRUST_PROXY: 'loopback',
+  });
+  const [{ AppModule }, { configureApp }, { MailService }, { Users }] = await Promise.all([
+    import('../../src/app.module.js'),
+    import('../../src/app.setup.js'),
+    import('../../src/mail/mail.service.js'),
+    import('../../src/users/entity/user.entity.js'),
+  ]);
+
+  const mails: Mail[] = [];
+  const testing = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(MailService)
+    .useValue({
+      send: async (to: string, subject: string, html: string) => {
+        mails.push({ to, subject, html });
+      },
+    })
+    .compile();
+  const app = testing.createNestApplication<NestExpressApplication>({
+    rawBody: true,
+    logger: false,
+  });
+  configureApp(app);
+  await app.init();
+  const users = app.get(DataSource).getRepository(Users);
+
+  let address = 0;
+  const call = async (
+    method: 'get' | 'post' | 'patch' | 'put' | 'delete',
+    path: string,
+    { token, body, file, from = `10.0.${address >> 8}.${address++ & 255}` }: Options = {},
+  ) => {
+    let req = request(app.getHttpServer())
+      [method](`/api/v1${path}`)
+      .set('x-forwarded-for', from);
+    if (token) req = req.set('authorization', `Bearer ${token}`);
+    const res = file ? await req.attach('document', file.data, file.name) : await req.send(body);
+    return {
+      status: res.status,
+      data: res.body?.data,
+      meta: res.body?.meta,
+      message: res.body?.message,
+      body: res.body,
+      headers: res.headers,
+    };
+  };
+
+  /** The token in the newest mail to this address. */
+  const mailedToken = (to: string) =>
+    /<b>([0-9a-f]{64})<\/b>/.exec(mails.findLast((mail) => mail.to === to)?.html ?? '')?.[1];
+
+  const login = async (email: string, password = PASSWORD) =>
+    call('post', '/auth/login', { body: { email, password } });
+
+  let count = 0;
+  /** Signs up through the API. Only the admin role is set directly, as the seed script does. */
+  const createAccount = async (role: 'student' | 'recruiter' | 'admin'): Promise<Account> => {
+    const email = `${role}${++count}@example.test`;
+    const signUp = role === 'recruiter' ? 'recruiter' : 'student';
+    const registered = await call('post', `/auth/register/${signUp}`, {
+      body: { fullName: `${role} ${count}`, email, password: PASSWORD },
+    });
+    await call('post', '/auth/verify-email', { body: { token: mailedToken(email) } });
+    const { id } = registered.data;
+    if (role === 'admin') await users.update({ id }, { role: 'ADMIN' });
+    const { data } = await login(email);
+    return { id, email, password: PASSWORD, ...data };
+  };
+
+  const close = async () => {
+    await app.close();
+    await database.stop();
+    await db.close();
+  };
+
+  return { call, close, createAccount, login, mailedToken, mails };
+}

@@ -1,29 +1,47 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
-import request from 'supertest';
-import type { App } from 'supertest/types.js';
-import { AppModule } from './../src/app.module.js';
+import { startApp } from './support/app.js';
+import type { TestApp } from './support/app.js';
 
-describe('AppController (e2e)', () => {
-  let app: INestApplication<App>;
+describe('Application (e2e)', () => {
+  let app: TestApp;
+  beforeAll(async () => {
+    app = await startApp();
+  });
+  afterAll(() => app.close());
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    await app.init();
+  it('answers in the shared envelope', async () => {
+    const res = await app.call('get', '/');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: true,
+      message: 'Request successful',
+      data: 'Hello World!',
+      meta: null,
+    });
   });
 
-  it('/ (GET)', () => {
-    return request(app.getHttpServer())
-      .get('/')
-      .expect(200)
-      .expect('Hello World!');
+  it('reports errors in the shared shape', async () => {
+    const missing = '/public/internships/00000000-0000-4000-8000-000000000000';
+    expect((await app.call('get', missing)).body).toMatchObject({
+      success: false,
+      statusCode: 404,
+      error: 'Not Found',
+      message: 'Internship not found',
+      path: `/api/v1${missing}`,
+    });
+    // Unknown fields and bad values are refused with one message each.
+    const res = await app.call('post', '/auth/register/student', {
+      body: { fullName: 'A', email: 'nope', password: 'weak', role: 'ADMIN' },
+    });
+    expect(res.status).toBe(400);
+    expect(res.message).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('role should not exist'),
+        expect.stringContaining('email'),
+      ]),
+    );
   });
 
-  afterEach(async () => {
-    await app.close();
+  it('answers 400, not 500, to a malformed id', async () => {
+    expect((await app.call('get', '/public/internships/not-a-uuid')).status).toBe(400);
   });
 });

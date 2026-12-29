@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Users } from '../users/entity/user.entity.js';
 import { RecruiterProfileEntities } from '../recruiters/entities/recruiter.profile.entities.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
+import { actorOf } from '../audit-logs/actor.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import {
@@ -111,9 +112,7 @@ export class AdminUsersService {
     newValues: Record<string, string>,
   ): Promise<void> {
     await this.auditLogs.log({
-      actorId: admin.id,
-      actorEmail: admin.email,
-      actorRole: admin.role,
+      ...actorOf(admin),
       action,
       entityName: 'User',
       entityId: userId,

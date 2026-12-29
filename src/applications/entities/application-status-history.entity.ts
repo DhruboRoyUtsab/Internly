@@ -5,7 +5,6 @@ import {
   CreateDateColumn,
   ManyToOne,
   JoinColumn,
-  RelationId,
 } from 'typeorm';
 
 import { Application } from './application.entity.js';
@@ -21,7 +20,9 @@ export class ApplicationStatusHistory{
     @JoinColumn({name: 'application_id'})
     application!: Application;
 
-    @RelationId((history: ApplicationStatusHistory) => history.application)
+    // Was a @RelationId, which is read-only: the link was never saved and every
+    // query by it failed. Nullable, because rows from that time have no link.
+    @Column({ name: 'application_id', type: 'uuid', nullable: true })
     applicationId: string;
 
     @Column({

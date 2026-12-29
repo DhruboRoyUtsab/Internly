@@ -93,14 +93,20 @@ export class StudentProfileController {
   @ApiOperation({ summary: 'Hard delete a student profile (admin only)' })
   @Roles(UserRole.ADMIN)
   @Delete(':id')
-  deleteProfile(@Param('id', ParseUUIDPipe) id: string): Promise<string> {
-    return this.studentProfileService.deleteStudentProfile(id);
+  deleteProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<string> {
+    return this.studentProfileService.deleteStudentProfile(id, user);
   }
 
   @ApiOperation({ summary: 'Soft delete a student profile (admin only)' })
   @Roles(UserRole.ADMIN)
   @Delete('soft/:id')
-  deleteProfileSoft(@Param('id', ParseUUIDPipe) id: string): Promise<string> {
-    return this.studentProfileService.deleteStudentProfileSoft(id);
+  deleteProfileSoft(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<string> {
+    return this.studentProfileService.deleteStudentProfileSoft(id, user);
   }
 }

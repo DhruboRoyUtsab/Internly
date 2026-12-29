@@ -152,16 +152,20 @@ export class StudentVerificationController {
   @ApiOperation({ summary: 'Hard delete a verification request (admin only)' })
   @Roles(UserRole.ADMIN)
   @Delete(':id')
-  deleteVerification(@Param('id', ParseUUIDPipe) id: string): Promise<string> {
-    return this.studentVerificationService.deleteStudentVerification(id);
+  deleteVerification(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<string> {
+    return this.studentVerificationService.deleteStudentVerification(id, user);
   }
 
   @ApiOperation({ summary: 'Soft delete a verification request (admin only)' })
   @Roles(UserRole.ADMIN)
   @Delete('soft/:id')
   deleteVerificationSoft(
+    @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<string> {
-    return this.studentVerificationService.deleteStudentVerificationSoft(id);
+    return this.studentVerificationService.deleteStudentVerificationSoft(id, user);
   }
 }

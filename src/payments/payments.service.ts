@@ -210,7 +210,9 @@ export class PaymentsService {
       });
 
       await queryRunner.manager.save(stripeEvent);
+      await queryRunner.commitTransaction();
 
+      // After the commit: a payment that was rolled back must not be in the audit log.
       await this.auditLogsService.log({
         actorId: user.id,
         actorEmail: user.email,
@@ -226,8 +228,6 @@ export class PaymentsService {
           periodEnd,
         },
       });
-
-      await queryRunner.commitTransaction();
 
       return {
         success: true,
