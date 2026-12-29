@@ -6,7 +6,6 @@ import {
   ParseUUIDPipe,
   Patch,
   Query,
-  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -15,6 +14,8 @@ import { AdminUsersService } from './admin-users.service.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { Users } from '../users/entity/user.entity.js';
 import { UpdateUserRoleDto } from '../users/dto/update-user-role.dto.js';
 import {
@@ -43,26 +44,26 @@ export class AdminUsersController {
   updateRole(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateUserRoleDto,
-    @Req() req: { user: Users },
+    @CurrentUser() admin: AuthenticatedUser,
   ): Promise<Users> {
-    return this.adminUsersService.updateRole(id, body.role, req.user.id);
+    return this.adminUsersService.updateRole(id, body.role, admin);
   }
 
   @ApiOperation({ summary: 'Suspend a user (admins cannot suspend themselves)' })
   @Patch(':id/suspend')
   suspend(
     @Param('id', ParseUUIDPipe) id: string,
-    @Req() req: { user: Users },
+    @CurrentUser() admin: AuthenticatedUser,
   ): Promise<Users> {
-    return this.adminUsersService.setStatus(id, 'SUSPENDED', req.user.id);
+    return this.adminUsersService.setStatus(id, 'SUSPENDED', admin);
   }
 
   @ApiOperation({ summary: 'Reactivate a suspended user' })
   @Patch(':id/activate')
   activate(
     @Param('id', ParseUUIDPipe) id: string,
-    @Req() req: { user: Users },
+    @CurrentUser() admin: AuthenticatedUser,
   ): Promise<Users> {
-    return this.adminUsersService.setStatus(id, 'ACTIVE', req.user.id);
+    return this.adminUsersService.setStatus(id, 'ACTIVE', admin);
   }
 }

@@ -3,17 +3,31 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
+  StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiProduces,
+  ApiTags,
+} from '@nestjs/swagger';
 import { StudentVerificationService } from './student-verification.service.js';
 import { CreateStudentVerificationDto } from './dto/create-student-verification.dto.js';
 import { StudentVerifications } from './entity/student-verification.entity.js';
 import { ReviewStudentVerificationDto } from './dto/review-student-verification.dto.js';
+import { MAX_DOCUMENT_BYTES, contentDisposition, readDocument } from './document-file.js';
+import type { UploadedDocument } from './document-file.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -32,17 +46,37 @@ export class StudentVerificationController {
 
   @ApiOperation({
     summary: 'Submit a verification request (ID document)',
-    description: 'Students: for themselves (userId optional). Admins: userId required.',
+    description:
+      'Multipart form. PDF, JPG or PNG up to 5 MB. Students: for themselves (userId optional). Admins: userId required.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['document'],
+      properties: {
+        document: { type: 'string', format: 'binary' },
+        userId: { type: 'string', format: 'uuid' },
+      },
+    },
   })
   @Roles(UserRole.STUDENT, UserRole.ADMIN)
+  @UseInterceptors(
+    FileInterceptor('document', {
+      limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1 },
+      defParamCharset: 'utf8',
+    }),
+  )
   @Post()
   createVerification(
     @CurrentUser() user: AuthenticatedUser,
     @Body() verification: CreateStudentVerificationDto,
+    @UploadedFile() file?: UploadedDocument,
   ): Promise<StudentVerifications> {
     return this.studentVerificationService.createStudentVerification(
       user,
       verification,
+      readDocument(file),
     );
   }
 
@@ -63,6 +97,24 @@ export class StudentVerificationController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<StudentVerifications> {
     return this.studentVerificationService.getStudentVerificationForViewer(user, id);
+  }
+
+  @ApiOperation({ summary: 'Open the uploaded document (owner or admin)' })
+  @ApiProduces('application/pdf', 'image/jpeg', 'image/png')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Cache-Control', 'private, no-store')
+  @Roles(UserRole.STUDENT, UserRole.ADMIN)
+  @Get(':id/document')
+  async getDocument(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<StreamableFile> {
+    const file = await this.studentVerificationService.getDocument(user, id);
+    return new StreamableFile(file.data, {
+      type: file.mimeType,
+      length: file.size,
+      disposition: contentDisposition(file.fileName),
+    });
   }
 
   @ApiOperation({ summary: 'Get the verification request of one user (owner or admin)' })
@@ -93,7 +145,7 @@ export class StudentVerificationController {
     return this.studentVerificationService.reviewStudentVerification(
       id,
       review,
-      user.id,
+      user,
     );
   }
 

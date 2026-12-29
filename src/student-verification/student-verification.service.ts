@@ -7,20 +7,27 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { StudentVerifications } from './entity/student-verification.entity.js';
+import { VerificationDocument } from './entity/verification-document.entity.js';
 import { Repository } from 'typeorm';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { Users } from '../users/entity/user.entity.js';
 import { CreateStudentVerificationDto } from './dto/create-student-verification.dto.js';
 import { ReviewStudentVerificationDto } from './dto/review-student-verification.dto.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import type { DocumentFile } from './document-file.js';
 
 @Injectable()
 export class StudentVerificationService {
   constructor(
     @InjectRepository(StudentVerifications)
     private readonly verifyRepo: Repository<StudentVerifications>,
+    @InjectRepository(VerificationDocument)
+    private readonly documentRepo: Repository<VerificationDocument>,
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
+    private readonly auditLogs: AuditLogsService,
   ) {}
+
   /** Students act for themselves; admins may act for anyone (userId required). */
   private resolveTargetUserId(viewer: AuthenticatedUser, userId?: string): string {
     if (viewer.role === UserRole.ADMIN) {
@@ -44,6 +51,7 @@ export class StudentVerificationService {
   async createStudentVerification(
     viewer: AuthenticatedUser,
     verification: CreateStudentVerificationDto,
+    file: DocumentFile,
   ): Promise<StudentVerifications> {
     const userId = this.resolveTargetUserId(viewer, verification.userId);
     const user = await this.userRepo.findOneBy({ id: userId });
@@ -67,27 +75,47 @@ export class StudentVerificationService {
       );
     }
 
-    if (exist) {
-      await this.verifyRepo.update(
-        {
-          id: exist.id,
-        },
-        {
-          status: 'PENDING',
-          documentUrl: verification.documentUrl,
-          adminNote: null,
-          reviewedBy: null,
-          reviewedAt: null,
-          deleteAt: null,
-        },
+    // Together, so a request never exists without its document.
+    const id = await this.verifyRepo.manager.transaction(async (manager) => {
+      let verificationId = exist?.id;
+      if (verificationId) {
+        await manager.update(
+          StudentVerifications,
+          { id: verificationId },
+          {
+            status: 'PENDING',
+            documentUrl: null,
+            adminNote: null,
+            reviewedBy: null,
+            reviewedAt: null,
+            deleteAt: null,
+          },
+        );
+      } else {
+        const created = await manager.save(manager.create(StudentVerifications, { userId }));
+        verificationId = created.id;
+      }
+      await manager.upsert(
+        VerificationDocument,
+        { verificationId, ...file, uploadedAt: new Date() },
+        ['verificationId'],
       );
-      return this.getStudentVerificationById(exist.id);
-    }
-    const newVerification = this.verifyRepo.create({
-      userId,
-      documentUrl: verification.documentUrl,
+      return verificationId;
     });
-    return this.verifyRepo.save(newVerification);
+    return this.getStudentVerificationById(id);
+  }
+
+  /** The uploaded file itself, for its owner or an admin. */
+  async getDocument(viewer: AuthenticatedUser, id: string): Promise<DocumentFile> {
+    await this.getStudentVerificationForViewer(viewer, id);
+    const document = await this.documentRepo.findOne({
+      where: { verificationId: id },
+      select: { verificationId: true, fileName: true, mimeType: true, size: true, data: true },
+    });
+    if (!document) {
+      throw new NotFoundException('This request has no uploaded document');
+    }
+    return document;
   }
 
   async getStudentVerificationForViewer(
@@ -108,11 +136,17 @@ export class StudentVerificationService {
   }
 
   async getAllStudentVerifications(): Promise<StudentVerifications[]> {
-    return this.verifyRepo.find({ order: { createdAt: 'DESC' } });
+    return this.verifyRepo.find({
+      relations: { user: true, document: true },
+      order: { createdAt: 'DESC' },
+    });
   }
 
   async getStudentVerificationById(id: string): Promise<StudentVerifications> {
-    const verify = await this.verifyRepo.findOneBy({ id });
+    const verify = await this.verifyRepo.findOne({
+      where: { id },
+      relations: { document: true },
+    });
     if (!verify) {
       throw new NotFoundException('Verification request not found!');
     }
@@ -120,7 +154,10 @@ export class StudentVerificationService {
   }
 
   async getVerificationByUser(userId: string): Promise<StudentVerifications> {
-    const verify = await this.verifyRepo.findOneBy({ userId });
+    const verify = await this.verifyRepo.findOne({
+      where: { userId },
+      relations: { document: true },
+    });
 
     if (!verify) {
       throw new NotFoundException('Verification request not Found!');
@@ -132,7 +169,7 @@ export class StudentVerificationService {
   async reviewStudentVerification(
     id: string,
     review: ReviewStudentVerificationDto,
-    adminId: string,
+    admin: AuthenticatedUser,
   ): Promise<StudentVerifications> {
     const verify = await this.getStudentVerificationById(id);
 
@@ -141,10 +178,24 @@ export class StudentVerificationService {
       {
         status: review.status,
         adminNote: review.adminNote ?? null,
-        reviewedBy: adminId,
+        reviewedBy: admin.id,
         reviewedAt: new Date(),
       },
     );
+    await this.auditLogs.log({
+      actorId: admin.id,
+      actorEmail: admin.email,
+      actorRole: admin.role,
+      action: `VERIFICATION_${review.status}`,
+      entityName: 'StudentVerification',
+      entityId: verify.id,
+      oldValues: { status: verify.status, adminNote: verify.adminNote },
+      newValues: {
+        status: review.status,
+        adminNote: review.adminNote ?? null,
+        userId: verify.userId,
+      },
+    });
     return this.getStudentVerificationById(id);
   }
 

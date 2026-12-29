@@ -4,6 +4,8 @@ import { Repository } from 'typeorm';
 import { Users } from '../users/entity/user.entity.js';
 import { RecruiterProfileEntities } from '../recruiters/entities/recruiter.profile.entities.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import {
   AdminListUserDto,
   PaginationMeta,
@@ -17,6 +19,7 @@ export class AdminUsersService {
     private readonly recruiterRepo: Repository<RecruiterProfileEntities>,
     @InjectRepository(StudentProfiles)
     private readonly studentProfileRepo: Repository<StudentProfiles>,
+    private readonly auditLogs: AuditLogsService,
   ) {}
 
   async listUsers(
@@ -57,11 +60,11 @@ export class AdminUsersService {
     };
   }
 
-  async updateRole(id: string, role: string, adminId: string): Promise<Users> {
-    if (id === adminId) {
+  async updateRole(id: string, role: string, admin: AuthenticatedUser): Promise<Users> {
+    if (id === admin.id) {
       throw new BadRequestException('You can not change your own role');
     }
-    await this.getById(id);
+    const user = await this.getById(id);
     await this.userRepo.update({ id }, { role });
 
     // Signup creates a profile for the chosen role; a role change didn't, so a
@@ -79,18 +82,44 @@ export class AdminUsersService {
       await this.studentProfileRepo.save(this.studentProfileRepo.create({ userId: id }));
     }
 
+    if (user.role !== role) {
+      await this.logChange(admin, id, 'USER_ROLE_CHANGED', { role: user.role }, { role });
+    }
     return this.getById(id);
   }
 
-  async setStatus(id: string, status: string, adminId: string): Promise<Users> {
-    if (id === adminId && status === 'SUSPENDED') {
+  async setStatus(id: string, status: string, admin: AuthenticatedUser): Promise<Users> {
+    if (id === admin.id && status === 'SUSPENDED') {
       throw new BadRequestException('You cannot suspend your own account');
     }
-    await this.getById(id);
+    const user = await this.getById(id);
 
     await this.userRepo.update({ id }, { status });
 
+    if (user.status !== status) {
+      const action = status === 'SUSPENDED' ? 'USER_SUSPENDED' : 'USER_ACTIVATED';
+      await this.logChange(admin, id, action, { status: user.status }, { status });
+    }
     return this.getById(id);
+  }
+
+  private async logChange(
+    admin: AuthenticatedUser,
+    userId: string,
+    action: string,
+    oldValues: Record<string, string>,
+    newValues: Record<string, string>,
+  ): Promise<void> {
+    await this.auditLogs.log({
+      actorId: admin.id,
+      actorEmail: admin.email,
+      actorRole: admin.role,
+      action,
+      entityName: 'User',
+      entityId: userId,
+      oldValues,
+      newValues,
+    });
   }
 
   private async getById(id: string): Promise<Users> {

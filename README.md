@@ -75,7 +75,8 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Login and registration allow 5 attempts per minute for one email and address, and 30 per address. Routes that send an email allow 3 per email every 15 minutes. Beyond that they return `429`.
 - Suspended users (`PATCH /admin/users/:id/suspend`) cannot log in or refresh, and their existing access tokens stop working immediately.
 - Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
-- Students must be approved through student verification before they can apply.
+- Students must be approved through student verification before they can apply. They upload a PDF, JPG or PNG (max 5 MB) as the `document` field of a multipart form. It is stored in the database, and only that student and admins can open it.
+- Suspending, reactivating or changing the role of a user, and approving or rejecting a verification, are written to the audit log.
 - Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
   - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
@@ -113,7 +114,7 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Recruiter profile | `GET/PATCH /recruiters/profile/:userId` | That recruiter / admin |
 | Student profile | `POST /student-profile`, `GET /student-profile/me`, `GET/PATCH/PUT /student-profile/:id` | Owning student / admin. A recruiter can `GET` a profile if that student applied to one of their internships. |
 | Student profile admin | `GET /student-profile`, `DELETE /student-profile/:id`, `DELETE /student-profile/soft/:id` | Admin |
-| Student verification | `POST /student-verification`, `GET /student-verification/me`, `GET /student-verification/:id`, `GET /student-verification/user/:userId` | Owning student / admin |
+| Student verification | `POST /student-verification`, `GET /student-verification/me`, `GET /student-verification/:id`, `GET /student-verification/:id/document`, `GET /student-verification/user/:userId` | Owning student / admin |
 | Verification admin | `GET /student-verification`, `PATCH /student-verification/:id/review`, `DELETE` routes | Admin |
 | Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/:id`, `GET /applications/:id/history` | Students |
 | Applicant management | `GET /internships/:id/applications`, `PATCH /applications/:id/status` | Owning recruiter (listing also admin) |

@@ -1,5 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsUUID } from 'class-validator';
 
 export class CreateStudentVerificationDto {
   @ApiPropertyOptional({
@@ -9,13 +9,4 @@ export class CreateStudentVerificationDto {
   @IsOptional()
   @IsUUID()
   userId?: string;
-
-  @ApiProperty({
-    example: 'https://example.com/uploads/student-id.pdf',
-    description: 'Reference to the submitted ID document',
-  })
-  @IsNotEmpty()
-  @IsString()
-  @MaxLength(255)
-  documentUrl: string;
 }
