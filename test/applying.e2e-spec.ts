@@ -2,6 +2,7 @@ import { startApp } from './support/app.js';
 import type { Account, TestApp } from './support/app.js';
 
 const PDF = Buffer.from('%PDF-1.7 student id');
+const RESUME = Buffer.from('%PDF-1.7 resume');
 
 /** One story from top to bottom: each step builds on the one before. */
 describe('From posting an internship to an offer (e2e)', () => {
@@ -38,10 +39,11 @@ describe('From posting an internship to an offer (e2e)', () => {
         ...values,
       },
     });
-  const apply = (account: Account, id: string) =>
+  const apply = (account: Account, id: string, resume?: Buffer) =>
     app.call('post', `/internships/${id}/applications`, {
       token: account.accessToken,
       body: { coverLetterText: 'I would like to join your team.' },
+      file: resume && { name: 'my-resume.pdf', data: resume, field: 'resume' },
     });
   const upload = (account: Account, data = PDF, name = 'student-id.pdf') =>
     app.call('post', '/student-verification', {
@@ -126,12 +128,45 @@ describe('From posting an internship to an offer (e2e)', () => {
     expect((await review({ status: 'APPROVED' })).data.status).toBe('APPROVED');
   });
 
+  it('refuses a resume that is no PDF or too large, and keeps nothing', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const refused = await apply(student, internshipId, png);
+    expect(refused.status).toBe(400);
+    expect(refused.message).toBe('The resume must be a PDF file');
+    const large = Buffer.concat([RESUME, Buffer.alloc(5 * 1024 * 1024)]);
+    expect((await apply(student, internshipId, large)).status).toBe(413);
+    const mine = await app.call('get', '/applications/me', { token: student.accessToken });
+    expect(mine.data.total).toBe(0);
+  });
+
   it('takes one application from the verified student', async () => {
-    const sent = await apply(student, internshipId);
+    const sent = await apply(student, internshipId, RESUME);
     expect(sent.status).toBe(201);
     expect(sent.data.status).toBe('APPLIED');
     applicationId = sent.data.id;
-    expect((await apply(student, internshipId)).status).toBe(409);
+    expect((await apply(student, internshipId, RESUME)).status).toBe(409);
+    // The refused one left no file behind.
+    expect(await app.dataSource.query('SELECT count(*)::int AS n FROM resume_files')).toEqual([
+      { n: 1 },
+    ]);
+  });
+
+  it('opens the resume for the student, the recruiter who posted and admins', async () => {
+    const open = (account: Account, id = applicationId) =>
+      app.call('get', `/applications/${id}/resume`, { token: account.accessToken });
+    for (const allowed of [student, recruiter, admin]) {
+      const res = await open(allowed);
+      expect(res.status).toBe(200);
+      expect(res.headers).toMatchObject({
+        'content-type': 'application/pdf',
+        'content-disposition': "inline; filename*=UTF-8''my-resume.pdf",
+        'x-content-type-options': 'nosniff',
+      });
+      expect(res.body).toEqual(RESUME);
+    }
+    for (const refused of [otherStudent, otherRecruiter]) {
+      expect((await open(refused)).status).toBe(403);
+    }
   });
 
   it('opens Premium internships only after payment', async () => {
@@ -141,7 +176,13 @@ describe('From posting an internship to an offer (e2e)', () => {
       body: {},
     });
     expect(paid.status).toBe(201);
-    expect((await apply(student, premiumId)).status).toBe(201);
+    // Without a resume, which is optional.
+    const sent = await apply(student, premiumId);
+    expect(sent.status).toBe(201);
+    const resume = await app.call('get', `/applications/${sent.data.id}/resume`, {
+      token: student.accessToken,
+    });
+    expect(resume.status).toBe(404);
 
     const { data, meta } = await app.call('get', '/public/internships', {
       token: student.accessToken,
@@ -153,10 +194,62 @@ describe('From posting an internship to an offer (e2e)', () => {
   it('shows applicants to the recruiter who posted, and no other', async () => {
     const applicants = (by: Account) =>
       app.call('get', `/internships/${internshipId}/applications`, { token: by.accessToken });
-    expect(JSON.stringify((await applicants(recruiter)).data)).toContain(applicationId);
+    const { data } = await applicants(recruiter);
+    expect(data).toMatchObject({
+      total: 1,
+      items: [
+        {
+          id: applicationId,
+          studentProfile: { user: { id: student.id, email: student.email } },
+          resumeFile: { fileName: 'my-resume.pdf', size: RESUME.length },
+        },
+      ],
+    });
+    // Only what the page shows: no account details and not the file itself.
+    expect(Object.keys(data.items[0].studentProfile.user).sort()).toEqual([
+      'email',
+      'fullName',
+      'id',
+    ]);
+    expect(data.items[0].resumeFile.data).toBeUndefined();
     expect((await applicants(otherRecruiter)).status).toBe(403);
     expect((await applicants(student)).status).toBe(403);
     expect((await move('UNDER_REVIEW', otherRecruiter)).status).toBe(403);
+  });
+
+  it('shows students the internship behind each application and saved item', async () => {
+    const token = student.accessToken;
+    const mine = await app.call('get', '/applications/me?limit=1&page=2', { token });
+    expect(mine.data).toMatchObject({
+      total: 2,
+      totalPages: 2,
+      items: [
+        {
+          id: applicationId,
+          internship: { title: 'Backend Developer Intern', companyName: 'Novatech Ltd' },
+        },
+      ],
+    });
+    const detail = await app.call('get', `/applications/${applicationId}`, { token });
+    expect(detail.data).toMatchObject({
+      coverLetterText: 'I would like to join your team.',
+      internship: { id: internshipId, workMode: 'HYBRID' },
+      studentProfile: { user: { email: student.email } },
+      resumeFile: { fileName: 'my-resume.pdf' },
+    });
+
+    // Free students see no Premium details this way.
+    const free = { token: otherStudent.accessToken };
+    await app.call('post', `/saved-internships/${premiumId}`, free);
+    const saved = await app.call('get', '/saved-internships', free);
+    expect(saved.data.items).toMatchObject([
+      { internship: { id: premiumId, visibility: 'PREMIUM_EXCLUSIVE' } },
+    ]);
+    for (const { internship } of [...mine.data.items, detail.data, ...saved.data.items]) {
+      for (const field of ['description', 'stipend', 'openings', 'skills', 'recruiter']) {
+        expect(internship).not.toHaveProperty(field);
+      }
+    }
   });
 
   it('moves the application step by step, without skipping', async () => {
@@ -191,5 +284,22 @@ describe('From posting an internship to an offer (e2e)', () => {
       (await app.call('get', `/applications/${applicationId}`, { token: otherStudent.accessToken }))
         .status,
     ).toBe(403);
+  });
+
+  it('keeps an application readable when its internship or student is gone', async () => {
+    await app.dataSource.query('DELETE FROM internships WHERE id = $1', [premiumId]);
+    const { data } = await app.call('get', '/applications/me', { token: student.accessToken });
+    expect(data.total).toBe(2);
+    expect(data.items[0].internship).toBeNull();
+
+    // Erasing the student erases the resume, and the recruiter's list still works.
+    await app.call('delete', `/users/${student.id}`, { token: admin.accessToken });
+    expect(await app.dataSource.query('SELECT id FROM resume_files')).toEqual([]);
+    const applicants = await app.call('get', `/internships/${internshipId}/applications`, {
+      token: recruiter.accessToken,
+    });
+    expect(applicants.data.items).toMatchObject([
+      { id: applicationId, studentProfile: null, resumeFile: null },
+    ]);
   });
 });

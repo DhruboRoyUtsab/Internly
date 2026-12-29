@@ -104,6 +104,8 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Suspended users (`PATCH /admin/users/:id/suspend`) cannot log in or refresh, and their existing access tokens stop working immediately.
 - Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
 - Students must be approved through student verification before they can apply. They upload a PDF, JPG or PNG (max 5 MB) as the `document` field of a multipart form. It is stored in the database, and only that student and admins can open it.
+- Students can add a resume when they apply (PDF, max 5 MB): send the application as a multipart form with the file in the `resume` field. It is stored in the database. Only that student, the recruiter who posted the internship and admins can open it.
+- Applications and saved internships include a short summary of the internship, and applicant lists include the student and the resume's name and size. Premium-only internship details are left out.
 - Suspending, reactivating, changing the role of or deleting a user, approving, rejecting or deleting a verification, and deleting a student profile are written to the audit log.
 - Admins cannot suspend, demote or delete themselves.
 - Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
@@ -145,7 +147,7 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Student profile admin | `GET /student-profile`, `DELETE /student-profile/:id`, `DELETE /student-profile/soft/:id` | Admin |
 | Student verification | `POST /student-verification`, `GET /student-verification/me`, `GET /student-verification/:id`, `GET /student-verification/:id/document`, `GET /student-verification/user/:userId` | Owning student / admin |
 | Verification admin | `GET /student-verification`, `PATCH /student-verification/:id/review`, `DELETE` routes | Admin |
-| Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/:id`, `GET /applications/:id/history` | Students |
+| Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/:id`, `GET /applications/:id/history`, `GET /applications/:id/resume` | Students |
 | Applicant management | `GET /internships/:id/applications`, `PATCH /applications/:id/status` | Owning recruiter (listing also admin) |
 | Saved internships | `/saved-internships` | Students |
 | Saved searches | `/saved-searches` (CRUD, `PATCH /:id/alert-toggle`) | Students |

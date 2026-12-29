@@ -9,6 +9,7 @@ import { DataSource, Repository } from 'typeorm';
 
 import { Application } from './entities/application.entity.js';
 import { ApplicationStatusHistory } from './entities/application-status-history.entity.js';
+import { ResumeFile } from './entities/resume-file.entity.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
 import { ApplicationQueryDto } from './dto/application-query.dto.js';
@@ -22,6 +23,12 @@ import { EmailIntegrationService } from '../email-integration/email-integration.
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { APPLICATION_STATUS_TRANSITIONS } from './constants/application-status.constant.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
+import type { DocumentFile } from '../student-verification/document-file.js';
+import {
+  APPLICANT_SUMMARY,
+  APPLICATION_FIELDS,
+  INTERNSHIP_SUMMARY,
+} from './application.select.js';
 
 @Injectable()
 export class ApplicationsService {
@@ -30,6 +37,8 @@ export class ApplicationsService {
     private readonly applicationsRepository: Repository<Application>,
     @InjectRepository(ApplicationStatusHistory)
     private readonly statusHistoryRepository: Repository<ApplicationStatusHistory>,
+    @InjectRepository(ResumeFile)
+    private readonly resumeFilesRepository: Repository<ResumeFile>,
     @InjectRepository(Internship)
     private readonly internshipsRepository: Repository<Internship>,
     @InjectRepository(StudentProfiles)
@@ -47,6 +56,7 @@ export class ApplicationsService {
     user: AuthenticatedUser,
     internshipId: string,
     dto: CreateApplicationDto,
+    resume: DocumentFile | null,
   ) {
     const profile = await this.studentProfilesRepository.findOne({
       where: { userId: user.id },
@@ -105,12 +115,24 @@ export class ApplicationsService {
     await queryRunner.startTransaction();
 
     try {
+      // Together with the application, so a refused one leaves no file behind.
+      const resumeFile = resume
+        ? await queryRunner.manager.save(
+            ResumeFile,
+            queryRunner.manager.create(ResumeFile, {
+              ...resume,
+              studentProfileId: profile.id,
+            }),
+          )
+        : null;
+
       const application = await queryRunner.manager.save(
         Application,
         queryRunner.manager.create(Application, {
           studentProfileId: profile.id,
           internshipId,
           coverLetterText: dto.coverLetterText,
+          resumeFileId: resumeFile?.id ?? null,
         }),
       );
 
@@ -171,6 +193,8 @@ export class ApplicationsService {
     const limit = query.limit ?? 10;
 
     const [items, total] = await this.applicationsRepository.findAndCount({
+      select: { ...APPLICATION_FIELDS, internship: INTERNSHIP_SUMMARY },
+      relations: { internship: true, resumeFile: true },
       where: {
         studentProfileId: profile.id,
         ...(query.status ? { status: query.status } : {}),
@@ -213,6 +237,8 @@ export class ApplicationsService {
     const limit = query.limit ?? 10;
 
     const [items, total] = await this.applicationsRepository.findAndCount({
+      select: { ...APPLICATION_FIELDS, studentProfile: APPLICANT_SUMMARY },
+      relations: { studentProfile: { user: true }, resumeFile: true },
       where: {
         internshipId,
         ...(query.status ? { status: query.status } : {}),
@@ -365,7 +391,36 @@ export class ApplicationsService {
   }
 
   async findApplicationDetail(user: AuthenticatedUser, id: string) {
-    return this.findApplicationForViewer(user, id);
+    await this.findApplicationForViewer(user, id);
+
+    return this.applicationsRepository.findOneOrFail({
+      select: {
+        ...APPLICATION_FIELDS,
+        internship: INTERNSHIP_SUMMARY,
+        studentProfile: APPLICANT_SUMMARY,
+      },
+      relations: {
+        internship: true,
+        studentProfile: { user: true },
+        resumeFile: true,
+      },
+      where: { id },
+    });
+  }
+
+  /** The resume itself, for everyone who may see the application. */
+  async getResume(user: AuthenticatedUser, id: string): Promise<DocumentFile> {
+    const { resumeFileId } = await this.findApplicationForViewer(user, id);
+    const resume =
+      resumeFileId &&
+      (await this.resumeFilesRepository.findOne({
+        select: { id: true, fileName: true, mimeType: true, size: true, data: true },
+        where: { id: resumeFileId },
+      }));
+    if (!resume) {
+      throw new NotFoundException('This application has no resume.');
+    }
+    return resume;
   }
 
   async findApplicationHistory(user: AuthenticatedUser, id: string) {

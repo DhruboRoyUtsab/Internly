@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { INTERNSHIP_SUMMARY } from '../applications/application.select.js';
 import { SavedInternship } from './entities/saved-internship.entity.js';
 import { Internship } from '../internships/entities/internship.entity.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
@@ -67,6 +68,14 @@ export class SavedInternshipsService {
     const limit = query.limit ?? 10;
 
     const [items, total] = await this.savedInternshipsRepository.findAndCount({
+      select: {
+        id: true,
+        studentProfileId: true,
+        internshipId: true,
+        savedAt: true,
+        internship: INTERNSHIP_SUMMARY,
+      },
+      relations: { internship: true },
       where: { studentProfileId: profile.id },
       order: { savedAt: 'DESC' },
       skip: (page - 1) * limit,
