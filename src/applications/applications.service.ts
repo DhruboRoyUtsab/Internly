@@ -19,6 +19,7 @@ import { PremiumEntitlementService } from '../subscriptions/premium-entitlement.
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { StudentVerifications } from '../student-verification/entity/student-verification.entity.js';
 import { Notification } from '../notifications/entities/notification.entity.js';
+import { AlertPreferencesService } from '../alert-preferences/alert-preferences.service.js';
 import { EmailIntegrationService } from '../email-integration/email-integration.service.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { APPLICATION_STATUS_TRANSITIONS } from './constants/application-status.constant.js';
@@ -48,6 +49,7 @@ export class ApplicationsService {
     @InjectRepository(Notification)
     private readonly notificationsRepository: Repository<Notification>,
     private readonly dataSource: DataSource,
+    private readonly alertPreferences: AlertPreferencesService,
     private readonly emailIntegrationService: EmailIntegrationService,
     private readonly entitlementService: PremiumEntitlementService,
   ) {}
@@ -79,6 +81,7 @@ export class ApplicationsService {
 
     const internship = await this.internshipsRepository.findOne({
       where: { id: internshipId },
+      relations: { recruiter: true },
     });
     if (!internship) {
       throw new NotFoundException('Internship not found.');
@@ -109,6 +112,9 @@ export class ApplicationsService {
         'You have already applied to this internship.',
       );
     }
+
+    const channels = await this.studentChannels(profile.id);
+    const studentName = profile.user?.fullName ?? user.email;
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -145,27 +151,45 @@ export class ApplicationsService {
         }),
       );
 
-      await queryRunner.manager.save(
-        Notification,
-        queryRunner.manager.create(Notification, {
-          recipientUserId: user.id,
-          type: 'APPLICATION_SUBMITTED',
-          title: 'Application Submitted',
-          message: `Your application for "${internship.title}" at ${internship.companyName} was submitted successfully.`,
-          relatedEntityId: application.id,
-        }),
-      );
+      if (channels.inApp) {
+        await queryRunner.manager.save(
+          Notification,
+          queryRunner.manager.create(Notification, {
+            recipientUserId: user.id,
+            type: 'APPLICATION_SUBMITTED',
+            title: 'Application Submitted',
+            message: `Your application for "${internship.title}" at ${internship.companyName} was submitted successfully.`,
+            relatedEntityId: application.id,
+          }),
+        );
+      }
+
+      // In the app only. Alert preferences are for students, so this is always sent.
+      if (internship.recruiter?.userId) {
+        await queryRunner.manager.save(
+          Notification,
+          queryRunner.manager.create(Notification, {
+            recipientUserId: internship.recruiter.userId,
+            type: 'APPLICATION_RECEIVED',
+            title: 'New applicant',
+            message: `${studentName} applied to "${internship.title}".`,
+            relatedEntityId: application.id,
+          }),
+        );
+      }
 
       await queryRunner.commitTransaction();
 
-      void this.emailIntegrationService.sendApplicationSubmittedEmail(
-        user.email,
-        {
-          studentName: profile.user?.fullName ?? user.email,
-          internshipTitle: internship.title,
-          companyName: internship.companyName,
-        },
-      );
+      if (channels.email) {
+        void this.emailIntegrationService.sendApplicationSubmittedEmail(
+          user.email,
+          {
+            studentName,
+            internshipTitle: internship.title,
+            companyName: internship.companyName,
+          },
+        );
+      }
 
       return application;
     } catch (error) {
@@ -295,6 +319,7 @@ export class ApplicationsService {
       where: { id: application.studentProfileId },
       relations: { user: true },
     });
+    const channels = await this.studentChannels(application.studentProfileId);
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -314,7 +339,7 @@ export class ApplicationsService {
         }),
       );
 
-      if (studentProfile) {
+      if (studentProfile && channels.inApp) {
         await queryRunner.manager.save(
           Notification,
           queryRunner.manager.create(Notification, {
@@ -329,7 +354,7 @@ export class ApplicationsService {
 
       await queryRunner.commitTransaction();
 
-      if (studentProfile?.user) {
+      if (studentProfile?.user && channels.email) {
         void this.emailIntegrationService.sendApplicationStatusUpdatedEmail(
           studentProfile.user.email,
           {
@@ -349,6 +374,14 @@ export class ApplicationsService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  private async studentChannels(studentProfileId: string) {
+    const channels = await this.alertPreferences.channelsFor(
+      [studentProfileId],
+      'applicationUpdates',
+    );
+    return channels.get(studentProfileId)!;
   }
 
   private async findApplicationForViewer(user: AuthenticatedUser, id: string) {

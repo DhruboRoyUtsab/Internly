@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { sentFields } from '../common/utils/sent-fields.js';
 import { SavedSearch } from './entities/saved-search.entity.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { CreateSavedSearchDto } from './dto/create-saved-search.dto.js';
@@ -84,7 +85,7 @@ export class SavedSearchesService {
   async update(user: AuthenticatedUser, id: string, dto: UpdateSavedSearchDto) {
     const savedSearch = await this.findOne(user, id);
 
-    Object.assign(savedSearch, dto);
+    Object.assign(savedSearch, sentFields(dto));
     await this.savedSearchesRepository.save(savedSearch);
 
     return savedSearch;

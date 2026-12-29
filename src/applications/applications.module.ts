@@ -9,6 +9,7 @@ import { Internship } from '../internships/entities/internship.entity.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { StudentVerifications } from '../student-verification/entity/student-verification.entity.js';
 import { Notification } from '../notifications/entities/notification.entity.js';
+import { AlertPreferencesModule } from '../alert-preferences/alert-preferences.module.js';
 import { EmailIntegrationModule } from '../email-integration/email-integration.module.js';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module.js';
 
@@ -23,6 +24,7 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module.js';
       StudentVerifications,
       Notification,
     ]),
+    AlertPreferencesModule,
     EmailIntegrationModule,
     SubscriptionsModule,
   ],

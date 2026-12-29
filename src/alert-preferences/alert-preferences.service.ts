@@ -1,11 +1,20 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 
+import { sentFields } from '../common/utils/sent-fields.js';
 import { AlertPreference } from './entities/alert-preference.entity.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { UpdateAlertPreferenceDto } from './dto/update-alert-preference.dto.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
+
+/** What a message is about. Students switch each of these on or off. */
+export type AlertTopic = 'applicationUpdates' | 'internshipAlerts';
+
+export interface AlertChannels {
+  email: boolean;
+  inApp: boolean;
+}
 
 @Injectable()
 export class AlertPreferencesService {
@@ -37,10 +46,39 @@ export class AlertPreferencesService {
     const profile = await this.resolveProfile(user);
     const preferences = await this.findOrCreateDefaults(profile.id);
 
-    Object.assign(preferences, dto);
+    Object.assign(preferences, sentFields(dto));
     await this.alertPreferencesRepository.save(preferences);
 
     return preferences;
+  }
+
+  /**
+   * How each of these students wants to hear about a topic, by student profile id.
+   * Ask this before sending them an email or a notification.
+   */
+  async channelsFor(
+    studentProfileIds: string[],
+    topic: AlertTopic,
+  ): Promise<Map<string, AlertChannels>> {
+    const saved = await this.alertPreferencesRepository.findBy({
+      studentProfileId: In(studentProfileIds),
+    });
+    const byProfile = new Map(saved.map((row) => [row.studentProfileId, row]));
+
+    return new Map(
+      studentProfileIds.map((id) => {
+        const preferences = byProfile.get(id);
+        // Everything is on until the student changes it.
+        const wanted = preferences?.[topic] ?? true;
+        return [
+          id,
+          {
+            email: wanted && (preferences?.emailEnabled ?? true),
+            inApp: wanted && (preferences?.inAppEnabled ?? true),
+          },
+        ];
+      }),
+    );
   }
 
   private async findOrCreateDefaults(studentProfileId: string) {

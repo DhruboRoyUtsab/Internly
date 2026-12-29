@@ -5,7 +5,10 @@ import {
   IsString,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { SavedSearchFiltersDto } from './saved-search-filters.dto.js';
 
 export class UpdateSavedSearchDto {
   @IsOptional()
@@ -16,7 +19,9 @@ export class UpdateSavedSearchDto {
 
   @IsOptional()
   @IsObject()
-  filters?: Record<string, any>;
+  @ValidateNested()
+  @Type(() => SavedSearchFiltersDto)
+  filters?: SavedSearchFiltersDto;
 
   @IsOptional()
   @IsBoolean()

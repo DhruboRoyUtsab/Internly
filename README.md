@@ -105,6 +105,9 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
 - Students must be approved through student verification before they can apply. They upload a PDF, JPG or PNG (max 5 MB) as the `document` field of a multipart form. It is stored in the database, and only that student and admins can open it.
 - Students can add a resume when they apply (PDF, max 5 MB): send the application as a multipart form with the file in the `resume` field. It is stored in the database. Only that student, the recruiter who posted the internship and admins can open it.
+- Students choose in their alert preferences what they hear about and how. `applicationUpdates` covers sent applications and status changes, `internshipAlerts` covers saved searches, and `emailEnabled` and `inAppEnabled` switch each channel. Account emails, such as verification and password reset, are always sent.
+- A recruiter gets an in-app notification for each new application to their internships.
+- A saved search takes the filters of `GET /public/internships`: `search`, `location`, `workMode` and `sortBy`. With `alertEnabled`, the student hears about each newly posted internship that matches, once per internship.
 - Applications and saved internships include a short summary of the internship, and applicant lists include the student and the resume's name and size. Premium-only internship details are left out.
 - Suspending, reactivating, changing the role of or deleting a user, approving, rejecting or deleting a verification, and deleting a student profile are written to the audit log.
 - Admins cannot suspend, demote or delete themselves.

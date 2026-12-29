@@ -9,5 +9,6 @@ import { StudentProfiles } from '../student-profile/entity/student-profile.entit
   imports: [TypeOrmModule.forFeature([AlertPreference, StudentProfiles])],
   controllers: [AlertPreferencesController],
   providers: [AlertPreferencesService],
+  exports: [AlertPreferencesService],
 })
 export class AlertPreferencesModule {}
