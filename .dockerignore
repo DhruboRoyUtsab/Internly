@@ -1,0 +1,15 @@
+# Secrets are given to the container when it starts. They must never be in the image.
+.env
+.env.*
+
+.git
+.github
+node_modules
+dist
+coverage
+test
+*.tsbuildinfo
+*.log
+*.md
+.vscode
+.idea
