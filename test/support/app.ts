@@ -140,7 +140,7 @@ export async function startApp() {
 
   /** The token in the newest mail to this address. */
   const mailedToken = (to: string) =>
-    /<b>([0-9a-f]{64})<\/b>/.exec(mails.findLast((mail) => mail.to === to)?.html ?? '')?.[1];
+    />([0-9a-f]{64})</.exec(mails.findLast((mail) => mail.to === to)?.html ?? '')?.[1];
 
   const login = async (email: string, password = PASSWORD) =>
     call('post', '/auth/login', { body: { email, password } });

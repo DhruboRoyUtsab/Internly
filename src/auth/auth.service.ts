@@ -33,8 +33,8 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { MailService } from '../mail/mail.service.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
-import { escapeHtml } from '../common/utils/escape-html.js';
 import { SessionsService } from './sessions.service.js';
+import { resetPasswordEmail, verifyAccountEmail } from './auth-emails.js';
 
 export const SUSPENDED_STATUS = 'SUSPENDED';
 const SUSPENDED_MESSAGE = 'This account has been suspended. Contact support.';
@@ -118,11 +118,8 @@ export class AuthService {
     // into a failed registration (the client would retry and hit 409); the
     // user can request a new token via POST /auth/resend-verification.
     try {
-      await this.mailService.send(
-        saved.email,
-        'Verify your Internly Account',
-        `<p>Hi ${escapeHtml(saved.fullName)},</p><p>Your Verification Token: </p><p><b>${token}</b></p>`,
-      );
+      const { subject, html } = verifyAccountEmail(saved.fullName, token);
+      await this.mailService.send(saved.email, subject, html);
     } catch (error) {
       this.logger.warn(
         `Verification email to ${saved.email} failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -280,11 +277,8 @@ export class AuthService {
         },
       );
       try {
-        await this.mailService.send(
-          user.email,
-          'Reset your password',
-          `<p>Your password reset token:</p><p><b>${token}</b></p>`,
-        );
+        const { subject, html } = resetPasswordEmail(token);
+        await this.mailService.send(user.email, subject, html);
       } catch (error) {
         // Same answer either way, so the response never reveals which emails exist.
         this.logger.warn(
@@ -318,11 +312,8 @@ export class AuthService {
       },
     );
 
-    await this.mailService.send(
-      user.email,
-      'Verify your Internly Account',
-      `<p>Hi ${escapeHtml(user.fullName)},</p><p>Your Verification Token: </p><p><b>${token}</b></p>`,
-    );
+    const { subject, html } = verifyAccountEmail(user.fullName, token);
+    await this.mailService.send(user.email, subject, html);
 
     return 'If that email exists, a verification token has been sent';
   }

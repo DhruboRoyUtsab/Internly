@@ -37,7 +37,7 @@ cp .env.example .env   # then edit the values
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection. Create the database first. |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing secrets. Use long random values. |
 | `JWT_ACCESS_EXPIRES`, `JWT_REFRESH_EXPIRES` | Token lifetimes (e.g. `15m`, `7d`) |
-| `FRONTEND_URL` | Browser origins allowed by CORS, separated by commas (default `http://localhost:3001`) |
+| `FRONTEND_URL` | Browser origins allowed by CORS, separated by commas (default `http://localhost:3001`). Links in emails use the first one. |
 | `TRUST_PROXY` | Proxies whose `X-Forwarded-For` header is believed (default `loopback`). Rate limits need it to see the real client address. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Outgoing mail. Without `SMTP_HOST`, mails are printed to the console. |
 | `STRIPE_SECRET_KEY` | Stripe key. Empty, or containing `demo` / `placeholder` (e.g. `sk_test_demo_mode`), switches to the built-in payment simulation. |
