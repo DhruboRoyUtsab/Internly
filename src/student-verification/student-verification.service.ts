@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user
 import { Users } from '../users/entity/user.entity.js';
 import { CreateStudentVerificationDto } from './dto/create-student-verification.dto.js';
 import { ReviewStudentVerificationDto } from './dto/review-student-verification.dto.js';
+import { actorOf } from '../audit-logs/actor.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import type { DocumentFile } from './document-file.js';
 
@@ -183,9 +184,7 @@ export class StudentVerificationService {
       },
     );
     await this.auditLogs.log({
-      actorId: admin.id,
-      actorEmail: admin.email,
-      actorRole: admin.role,
+      ...actorOf(admin),
       action: `VERIFICATION_${review.status}`,
       entityName: 'StudentVerification',
       entityId: verify.id,
@@ -199,19 +198,37 @@ export class StudentVerificationService {
     return this.getStudentVerificationById(id);
   }
 
-  async deleteStudentVerification(id: string): Promise<string> {
+  async deleteStudentVerification(id: string, admin: AuthenticatedUser): Promise<string> {
+    const request = await this.verifyRepo.findOne({ where: { id }, withDeleted: true });
     const res = (await this.verifyRepo.delete(id)).affected;
-    if (res != null && res > 0) {
+    if (request && res != null && res > 0) {
+      await this.logRemoval(admin, 'VERIFICATION_DELETED', request);
       return `Verification request Deleted Successfully id ${id}`;
     }
     return 'Verification request not Found';
   }
 
-  async deleteStudentVerificationSoft(id: string): Promise<string> {
+  async deleteStudentVerificationSoft(id: string, admin: AuthenticatedUser): Promise<string> {
+    const request = await this.verifyRepo.findOne({ where: { id } });
     const res = (await this.verifyRepo.softDelete(id)).affected;
-    if (res != null && res > 0) {
+    if (request && res != null && res > 0) {
+      await this.logRemoval(admin, 'VERIFICATION_HIDDEN', request);
       return `Verification request Deleted Successfully id ${id}`;
     }
     return 'Verification request not Found';
+  }
+
+  private async logRemoval(
+    admin: AuthenticatedUser,
+    action: string,
+    request: StudentVerifications,
+  ): Promise<void> {
+    await this.auditLogs.log({
+      ...actorOf(admin),
+      action,
+      entityName: 'StudentVerification',
+      entityId: request.id,
+      oldValues: { status: request.status, userId: request.userId },
+    });
   }
 }

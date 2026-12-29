@@ -5,6 +5,8 @@ import { Users } from './entity/user.entity.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
 @ApiTags('Users')
 @Controller('users')
@@ -24,8 +26,11 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Delete(':id')
-  deleteUser(@Param('id', ParseUUIDPipe) id: string): Promise<string> {
-    return this.usersService.deleteUser(id);
+  deleteUser(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<string> {
+    return this.usersService.deleteUser(id, admin);
   }
 
   @ApiBearerAuth()
@@ -33,7 +38,10 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Delete('soft/:id')
-  deleteUserSoft(@Param('id', ParseUUIDPipe) id: string): Promise<string> {
-    return this.usersService.deleteUserSoft(id);
+  deleteUserSoft(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<string> {
+    return this.usersService.deleteUserSoft(id, admin);
   }
 }

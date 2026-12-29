@@ -13,6 +13,8 @@ import { CreateStudentProfileDto } from './dto/create-student-profile.dto.js';
 import { UpdateStudentProfileDto } from './dto/update-student-profile.dto.js';
 import { Application } from '../applications/entities/application.entity.js';
 import { Internship } from '../internships/entities/internship.entity.js';
+import { actorOf } from '../audit-logs/actor.js';
+import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
@@ -24,6 +26,7 @@ export class StudentProfileService {
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
     @InjectRepository(Application)
     private readonly applicationRepo: Repository<Application>,
+    private readonly auditLogs: AuditLogsService,
   ) {}
 
   /**
@@ -170,21 +173,39 @@ export class StudentProfileService {
     return this.updateStudentProfile(viewer, id, updateProfile);
   }
 
-  async deleteStudentProfile(id: string): Promise<string> {
+  async deleteStudentProfile(id: string, admin: AuthenticatedUser): Promise<string> {
+    const profile = await this.profileRepo.findOne({ where: { id }, withDeleted: true });
     const res = (await this.profileRepo.delete(id)).affected;
 
-    if (res != null && res > 0) {
+    if (profile && res != null && res > 0) {
+      await this.logRemoval(admin, 'STUDENT_PROFILE_DELETED', profile);
       return `Student profile Deleted Successfully id ${id}`;
     }
     return 'Student profile not Found';
   }
 
-  async deleteStudentProfileSoft(id: string): Promise<string> {
+  async deleteStudentProfileSoft(id: string, admin: AuthenticatedUser): Promise<string> {
+    const profile = await this.profileRepo.findOne({ where: { id } });
     const res = (await this.profileRepo.softDelete(id)).affected;
 
-    if (res != null && res > 0) {
+    if (profile && res != null && res > 0) {
+      await this.logRemoval(admin, 'STUDENT_PROFILE_HIDDEN', profile);
       return `Student profile Deleted Successfully id ${id}`;
     }
     return 'Student profile not Found';
+  }
+
+  private async logRemoval(
+    admin: AuthenticatedUser,
+    action: string,
+    profile: StudentProfiles,
+  ): Promise<void> {
+    await this.auditLogs.log({
+      ...actorOf(admin),
+      action,
+      entityName: 'StudentProfile',
+      entityId: profile.id,
+      oldValues: { userId: profile.userId },
+    });
   }
 }

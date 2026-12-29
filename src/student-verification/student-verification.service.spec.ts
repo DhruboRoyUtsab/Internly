@@ -192,11 +192,21 @@ describe('StudentVerificationService', () => {
     });
   });
 
-  it('says whether a delete removed anything', async () => {
+  it('logs a delete only when it removed something', async () => {
+    existing({ status: 'REJECTED' });
     verifyRepo.delete.mockResolvedValueOnce({ affected: 1 }).mockResolvedValueOnce({ affected: 0 });
     verifyRepo.softDelete.mockResolvedValueOnce({ affected: 1 });
-    expect(await service.deleteStudentVerification('ver-1')).toContain('Deleted Successfully');
-    expect(await service.deleteStudentVerification('ver-1')).toContain('not Found');
-    expect(await service.deleteStudentVerificationSoft('ver-1')).toContain('Deleted Successfully');
+    expect(await service.deleteStudentVerification('ver-1', admin)).toContain('Deleted');
+    expect(await service.deleteStudentVerification('ver-1', admin)).toContain('not Found');
+    expect(await service.deleteStudentVerificationSoft('ver-1', admin)).toContain('Deleted');
+    expect(auditLogs.log.mock.calls.map(([entry]: any) => entry.action)).toEqual([
+      'VERIFICATION_DELETED',
+      'VERIFICATION_HIDDEN',
+    ]);
+    expect(auditLogs.log.mock.calls[0][0]).toMatchObject({
+      actorId: admin.id,
+      entityId: 'ver-1',
+      oldValues: { status: 'REJECTED', userId: student.id },
+    });
   });
 });

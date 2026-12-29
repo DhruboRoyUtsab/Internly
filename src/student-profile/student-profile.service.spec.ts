@@ -23,6 +23,7 @@ describe('StudentProfileService', () => {
   let qb: any;
   let profileRepo: any;
   let userRepo: any;
+  let auditLogs: any;
   const profile = { id: 'profile-1', userId: student.id };
 
   beforeEach(() => {
@@ -41,9 +42,13 @@ describe('StudentProfileService', () => {
       softDelete: vi.fn(),
     };
     userRepo = { findOneBy: vi.fn(({ id }) => Promise.resolve({ id, role: UserRole.STUDENT })) };
-    service = new StudentProfileService(profileRepo, userRepo, {
-      createQueryBuilder: () => qb,
-    } as any);
+    auditLogs = { log: vi.fn() };
+    service = new StudentProfileService(
+      profileRepo,
+      userRepo,
+      { createQueryBuilder: () => qb } as any,
+      auditLogs,
+    );
   });
 
   describe('creating', () => {
@@ -142,11 +147,20 @@ describe('StudentProfileService', () => {
     });
   });
 
-  it('says whether a delete removed anything', async () => {
+  it('logs a delete only when it removed something', async () => {
     profileRepo.delete.mockResolvedValueOnce({ affected: 1 }).mockResolvedValueOnce({ affected: 0 });
-    profileRepo.softDelete.mockResolvedValueOnce({ affected: 0 });
-    expect(await service.deleteStudentProfile('profile-1')).toContain('Deleted Successfully');
-    expect(await service.deleteStudentProfile('profile-1')).toContain('not Found');
-    expect(await service.deleteStudentProfileSoft('profile-1')).toContain('not Found');
+    profileRepo.softDelete.mockResolvedValueOnce({ affected: 1 });
+    expect(await service.deleteStudentProfile('profile-1', admin)).toContain('Deleted');
+    expect(await service.deleteStudentProfile('profile-1', admin)).toContain('not Found');
+    expect(await service.deleteStudentProfileSoft('profile-1', admin)).toContain('Deleted');
+    expect(auditLogs.log.mock.calls.map(([entry]: any) => entry.action)).toEqual([
+      'STUDENT_PROFILE_DELETED',
+      'STUDENT_PROFILE_HIDDEN',
+    ]);
+    expect(auditLogs.log.mock.calls[0][0]).toMatchObject({
+      actorId: admin.id,
+      entityId: 'profile-1',
+      oldValues: { userId: student.id },
+    });
   });
 });
