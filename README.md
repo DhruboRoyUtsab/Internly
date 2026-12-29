@@ -156,7 +156,7 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Payments | `POST /payments/demo-pay`, `POST /payments/checkout-session`, `GET /payments/history`, `GET /payments/:id` (own only) | Signed in |
 | Stripe webhook | `POST /webhooks/stripe` | Stripe |
 | Premium features | `GET /recommendations`, `GET /internships/:id/insights` | Premium students / admin |
-| Admin | `/admin/users`, `/admin/payments`, `/admin/subscriptions`, `/admin/analytics/overview`, `/admin/audit-logs` | Admin |
+| Admin | `/admin/users`, `/admin/dashboard/sign-ups`, `/admin/dashboard/revenue`, `/admin/payments`, `/admin/subscriptions`, `/admin/analytics/overview`, `/admin/audit-logs` | Admin |
 
 See Swagger UI for request bodies and response shapes.
 
