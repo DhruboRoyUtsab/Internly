@@ -46,24 +46,42 @@ async function freePort(): Promise<number> {
   });
 }
 
+/** An empty Postgres that runs in memory and is gone after `stop()`. */
+export async function startDatabase() {
+  const db = await PGlite.create({ extensions: { uuid_ossp } });
+  const port = await freePort();
+  const server = new PGLiteSocketServer({ db, port, host: '127.0.0.1', maxConnections: 20 });
+  await server.start();
+  return {
+    connection: {
+      host: '127.0.0.1',
+      port,
+      username: 'postgres',
+      password: 'postgres',
+      database: 'postgres',
+    },
+    stop: async () => {
+      await server.stop();
+      await db.close();
+    },
+  };
+}
+
 /**
  * The real application on its own Postgres, which runs in memory and is gone afterwards.
  * Mail is collected in `mails` and Stripe stays in demo mode.
  */
 export async function startApp() {
-  const db = await PGlite.create({ extensions: { uuid_ossp } });
-  const port = await freePort();
-  const database = new PGLiteSocketServer({ db, port, host: '127.0.0.1', maxConnections: 20 });
-  await database.start();
+  const { connection, stop } = await startDatabase();
 
   // AppModule reads these when it is imported, so the import comes after them. Values set
   // here win over .env. That keeps the tests away from the developer's own database.
   Object.assign(process.env, {
-    DB_HOST: '127.0.0.1',
-    DB_PORT: String(port),
-    DB_USERNAME: 'postgres',
-    DB_PASSWORD: 'postgres',
-    DB_NAME: 'postgres',
+    DB_HOST: connection.host,
+    DB_PORT: String(connection.port),
+    DB_USERNAME: connection.username,
+    DB_PASSWORD: connection.password,
+    DB_NAME: connection.database,
     JWT_ACCESS_SECRET: 'e2e-access',
     JWT_REFRESH_SECRET: 'e2e-refresh',
     JWT_ACCESS_EXPIRES: '15m',
@@ -72,6 +90,8 @@ export async function startApp() {
     STRIPE_SECRET_KEY: 'sk_test_demo_mode',
     TRUST_PROXY: 'loopback',
   });
+  // A second startApp() in one file must not get the module of the first.
+  vi.resetModules();
   const [{ AppModule }, { configureApp }, { MailService }, { Users }] = await Promise.all([
     import('../../src/app.module.js'),
     import('../../src/app.setup.js'),
@@ -94,7 +114,8 @@ export async function startApp() {
   });
   configureApp(app);
   await app.init();
-  const users = app.get(DataSource).getRepository(Users);
+  const dataSource = app.get(DataSource);
+  const users = dataSource.getRepository(Users);
 
   let address = 0;
   const call = async (
@@ -141,9 +162,8 @@ export async function startApp() {
 
   const close = async () => {
     await app.close();
-    await database.stop();
-    await db.close();
+    await stop();
   };
 
-  return { call, close, createAccount, login, mailedToken, mails };
+  return { call, close, createAccount, dataSource, login, mailedToken, mails };
 }

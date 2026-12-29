@@ -10,7 +10,7 @@ Internship platform API built with [NestJS](https://nestjs.com/), TypeORM and Po
 ## Tech stack
 
 - NestJS 12 (ES modules), TypeScript
-- PostgreSQL via TypeORM (`synchronize: true`, so the schema is created from entities on start)
+- PostgreSQL via TypeORM, with migrations that run on start
 - JWT auth (Passport), bcrypt password hashing
 - Stripe payments, with a built-in simulation for demos
 - Nodemailer for verification and notification emails
@@ -56,6 +56,20 @@ npm run build && npm run start:prod
 
 - API base URL: `http://localhost:3000/api/v1`
 - Swagger UI: `http://localhost:3000/api/docs`
+
+### Changing the database
+
+The tables change only through the migrations in `src/database/migrations`. They run when the app starts, so there is nothing to do after pulling. After you change an entity:
+
+```bash
+npm run migration:generate -- AddPhoneToUsers   # name it after the change
+```
+
+This compares the entities with the existing migrations on a Postgres in memory; your own database is not used. Read the new file before you commit it. A renamed column shows up as "drop" and "add", which loses its data, so change that to `RENAME COLUMN` by hand. A new required column needs a default if the table already has rows.
+
+The e2e tests fail when an entity and the migrations do not match.
+
+Databases from before migrations are adopted on the first start: missing tables are added and nothing is removed.
 
 ### Seed and maintenance scripts
 
