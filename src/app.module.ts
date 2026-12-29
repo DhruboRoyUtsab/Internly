@@ -12,6 +12,7 @@ import { MailModule } from './mail/mail.module.js';
 import { StudentProfileModule } from './student-profile/student-profile.module.js';
 import { StudentVerificationModule } from './student-verification/student-verification.module.js';
 import { AdminUsersModule } from './admin-users/admin-users.module.js';
+import { AdminDashboardModule } from './admin-dashboard/admin-dashboard.module.js';
 
 // Member 2 Modules
 import { RecruitersModule } from './recruiters/recruiters.module.js';
@@ -48,6 +49,7 @@ import { RequestLoggerMiddleware } from './common/middleware/request-logger.midd
     StudentProfileModule,
     StudentVerificationModule,
     AdminUsersModule,
+    AdminDashboardModule,
 
     // Member 2
     RecruitersModule,
