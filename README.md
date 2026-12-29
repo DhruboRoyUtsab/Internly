@@ -144,7 +144,10 @@ npm test            # unit tests
 npm run test:e2e    # e2e tests
 npm run test:cov    # coverage
 npm run lint        # oxlint
+npm run typecheck   # types, tests included
 ```
+
+GitHub Actions runs lint, type check, unit tests and build on every push and pull request (`.github/workflows/ci.yml`).
 
 ## Project structure
 
