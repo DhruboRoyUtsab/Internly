@@ -129,7 +129,14 @@ export class AuthService {
       );
     }
 
-    const { passwordHash: _hash, ...safeUser } = saved;
+    const {
+      passwordHash: _hash,
+      emailVerificationTokenHash: _token,
+      emailVerificationExpiresAt: _expires,
+      passwordResetTokenHash: _reset,
+      passwordResetExpiresAt: _resetExpires,
+      ...safeUser
+    } = saved;
     return safeUser as Users;
   }
   async registerStudent(stu: RegisterStudentDto): Promise<Users> {
