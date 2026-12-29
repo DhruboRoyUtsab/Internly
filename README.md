@@ -76,7 +76,8 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Suspended users (`PATCH /admin/users/:id/suspend`) cannot log in or refresh, and their existing access tokens stop working immediately.
 - Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
 - Students must be approved through student verification before they can apply. They upload a PDF, JPG or PNG (max 5 MB) as the `document` field of a multipart form. It is stored in the database, and only that student and admins can open it.
-- Suspending, reactivating or changing the role of a user, and approving or rejecting a verification, are written to the audit log.
+- Suspending, reactivating, changing the role of or deleting a user, approving, rejecting or deleting a verification, and deleting a student profile are written to the audit log.
+- Admins cannot suspend, demote or delete themselves.
 - Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
   - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
@@ -141,13 +142,15 @@ See Swagger UI for request bodies and response shapes.
 
 ```bash
 npm test            # unit tests
-npm run test:e2e    # e2e tests
+npm run test:e2e    # the whole API, on an in-memory Postgres
 npm run test:cov    # coverage
 npm run lint        # oxlint
 npm run typecheck   # types, tests included
 ```
 
-GitHub Actions runs lint, type check, unit tests and build on every push and pull request (`.github/workflows/ci.yml`).
+The e2e tests start the real application (`test/support/app.ts`) on a Postgres that lives in memory. They need no setup and never touch the database in `.env`.
+
+GitHub Actions runs lint, type check, unit tests, e2e tests and build on every push and pull request (`.github/workflows/ci.yml`).
 
 ## Project structure
 
