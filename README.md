@@ -57,6 +57,20 @@ npm run build && npm run start:prod
 - API base URL: `http://localhost:3000/api/v1`
 - Swagger UI: `http://localhost:3000/api/docs`
 
+### Run everything with Docker
+
+Starts the database, the API and the website together. It needs Docker, `.env`, and the [frontend repository](https://github.com/DhruboRoyUtsab/Internly_Frontend) in the folder next to this one.
+
+```bash
+docker compose up --build        # website: http://localhost:3001
+docker compose exec api node scripts/seed-admin.mjs   # create the admin account, once
+docker compose down              # stop; add --volumes to delete the data too
+```
+
+- The settings come from `.env`. The database runs in Docker with its own data, so `DB_HOST` and `DB_PORT` are ignored and your local PostgreSQL is not used.
+- Set `FRONTEND_DIR` if the frontend is somewhere else, and `API_PORT` or `WEB_PORT` if a port is taken.
+- The containers run without root, and the images contain no secrets.
+
 ### Changing the database
 
 The tables change only through the migrations in `src/database/migrations`. They run when the app starts, so there is nothing to do after pulling. After you change an entity:

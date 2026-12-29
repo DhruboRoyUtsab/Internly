@@ -31,3 +31,44 @@ jobs:
       - run: npm test
       - run: npm run test:e2e
       - run: npm run build
+
+  docker:
+    name: Docker images start and work together
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: internly
+    steps:
+      # Side by side, as compose.yaml expects.
+      - uses: actions/checkout@v7
+        with:
+          path: internly
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: DhruboRoyUtsab/Internly_Frontend
+          path: Internly_Frontend
+          persist-credentials: false
+      - run: cp .env.example .env
+      - name: Start everything and wait until it is healthy
+        run: docker compose up --build --wait --wait-timeout 240
+      - name: The website reaches the API, and the API the database
+        run: |
+          curl --fail --silent --show-error --output /dev/null http://localhost:3001/login
+          curl --fail --silent --show-error http://localhost:3001/api/backend/auth/register/student \
+            --json '{"fullName":"Docker Test","email":"docker@example.test","password":"Str0ngPass1"}'
+          docker compose exec -T api node scripts/seed-admin.mjs
+      - name: No root, and no secrets in the images
+        run: |
+          for service in api web; do
+            test "$(docker compose exec -T $service id -u)" = 1000
+            docker compose exec -T $service sh -c '! ls -a | grep -q "^\.env"'
+          done
+      - name: The data survives a restart
+        run: |
+          docker compose down
+          docker compose up --wait --wait-timeout 120
+          docker compose exec -T api node scripts/seed-admin.mjs | grep "already exists"
+      - if: failure()
+        run: docker compose logs --tail 100

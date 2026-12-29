@@ -1,0 +1,63 @@
+# Database, API and website with one command:
+#
+#   docker compose up --build
+#
+# Needs .env (copy .env.example) and the frontend repository in the folder next to this
+# one, or FRONTEND_DIR set to where it is. Website: http://localhost:3001
+#
+# Ports are published on this computer only, not on the network.
+
+name: internly
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:-internly_db}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: .
+    init: true
+    env_file: .env
+    # These win over .env, which describes running without Docker.
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_NAME: ${DB_NAME:-internly_db}
+      FRONTEND_URL: http://localhost:${WEB_PORT:-3001}
+      # The website calls from the Docker network and passes the visitor's address on.
+      TRUST_PROXY: loopback, uniquelocal
+    ports:
+      - 127.0.0.1:${API_PORT:-3000}:3000
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ${FRONTEND_DIR:-../Internly_Frontend}
+    init: true
+    environment:
+      API_URL: http://api:3000/api/v1
+    ports:
+      - 127.0.0.1:${WEB_PORT:-3001}:3001
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db-data:
