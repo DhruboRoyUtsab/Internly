@@ -4,8 +4,10 @@ import { MailService } from '../mail/mail.service.js';
 import {
   ApplicationStatusUpdatedEmailData,
   ApplicationSubmittedEmailData,
+  InternshipMatchEmailData,
   applicationStatusUpdatedTemplate,
   applicationSubmittedTemplate,
+  internshipMatchTemplate,
 } from './templates/email-templates.js';
 
 @Injectable()
@@ -26,6 +28,18 @@ export class EmailIntegrationService {
       );
     } catch (error) {
       this.logger.error(`Failed to send application-submitted email: ${error}`);
+    }
+  }
+
+  async sendInternshipMatchEmail(to: string, data: InternshipMatchEmailData) {
+    try {
+      await this.mailService.send(
+        to,
+        `New internship: ${data.internshipTitle}`,
+        internshipMatchTemplate(data),
+      );
+    } catch (error) {
+      this.logger.error(`Failed to send internship-match email: ${String(error)}`);
     }
   }
 

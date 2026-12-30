@@ -3,8 +3,12 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import type { Relation } from 'typeorm';
+import { Internship } from '../../internships/entities/internship.entity.js';
 
 @Entity('saved_internships')
 @Index(
@@ -27,6 +31,11 @@ export class SavedInternship {
     type: 'uuid',
   })
   internshipId!: string;
+
+  // For reading only, and null when the internship was deleted.
+  @ManyToOne(() => Internship, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'internship_id' })
+  internship?: Relation<Internship> | null;
 
   @CreateDateColumn({
     name: 'saved_at',

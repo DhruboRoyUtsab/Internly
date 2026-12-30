@@ -19,8 +19,8 @@ interface Mail {
 interface Options {
   token?: string;
   body?: object;
-  /** Sent as a multipart form, in the field `document`. */
-  file?: { name: string; data: Buffer };
+  /** Sent as a multipart form together with `body`, in the field `document` by default. */
+  file?: { name: string; data: Buffer; field?: string };
   /** Client address. By default every call has its own, so rate limits stay out of the way. */
   from?: string;
 }
@@ -127,7 +127,11 @@ export async function startApp() {
       [method](`/api/v1${path}`)
       .set('x-forwarded-for', from);
     if (token) req = req.set('authorization', `Bearer ${token}`);
-    const res = file ? await req.attach('document', file.data, file.name) : await req.send(body);
+    const res = file
+      ? await req
+          .field({ ...body })
+          .attach(file.field ?? 'document', file.data, file.name)
+      : await req.send(body);
     return {
       status: res.status,
       data: res.body?.data,
