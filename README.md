@@ -147,6 +147,7 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Internships | `POST /internships`, `GET/PATCH/DELETE /internships/:id`. `PATCH` accepts `status: INACTIVE` to close one. | Recruiter (own) / admin |
 | My internships | `GET /internships/mine` with `page`, `limit`, `search`, `status`, `workMode`, `visibility`, `sortBy`. Each has `applicantCount`; `meta.summary` has `all`, `open`, `closed`, `applicants`. | Recruiter |
 | All internships | `GET /internships`, same query and answer as above, for every recruiter | Admin |
+| Recruiter dashboard | `GET /recruiters/dashboard`: open, closed, applicants, waiting, applications per week and by status | Recruiter |
 | Recruiter profile | `GET/PATCH /recruiters/profile/:userId` | That recruiter / admin |
 | Recruiter photo | `POST /recruiters/profile/:userId/image` (form field `image`, JPG or PNG up to 2 MB), `DELETE` the same path | That recruiter / admin |
 | Photo file | `GET /public/recruiter-images/:imageId`. An uploaded photo's `ImageURL` is this path. | Anyone |
