@@ -6,10 +6,11 @@ import { InternshipsController } from './internships.controller.js';
 import { PublicInternshipsController } from './public-internships.controller.js';
 import { Internship } from './entities/internship.entity.js';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module.js';
+import { Application } from '../applications/entities/application.entity.js';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Internship]),
+    TypeOrmModule.forFeature([Internship, Application]),
     RecruitersModule,
     SubscriptionsModule,
   ],

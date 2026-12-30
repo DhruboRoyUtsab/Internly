@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { InternshipsService } from './internships.service.js';
 import {
   InternshipSortBy,
@@ -46,7 +46,7 @@ describe('InternshipsService (public endpoints)', () => {
       findOne: vi.fn().mockResolvedValue(internship()),
     };
     entitlement = { isStudentPremium: vi.fn().mockResolvedValue(false) };
-    service = new InternshipsService(repo as any, {} as any, entitlement as any);
+    service = new InternshipsService(repo as any, {} as any, entitlement as any, {} as any);
   });
 
   it('gives guests a locked preview without premium-only fields', async () => {
@@ -132,5 +132,61 @@ describe('InternshipsService (public endpoints)', () => {
     await expect(service.getPublicInternship(undefined, 'x')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+});
+
+describe('InternshipsService (recruiter and admin lists)', () => {
+  const owner = { id: 'user-1', email: 'r@x.test', role: UserRole.RECRUITER };
+  const admin = { id: 'admin-1', email: 'a@x.test', role: UserRole.ADMIN };
+  const owned = () => ({ ...internship(), recruiter: { userId: owner.id } });
+  let repo: any;
+  let applications: any;
+  let service: InternshipsService;
+
+  beforeEach(() => {
+    repo = {
+      findAndCount: vi.fn().mockResolvedValue([[owned()], 11]),
+      count: vi.fn().mockResolvedValueOnce(5).mockResolvedValueOnce(3),
+      findOne: vi.fn().mockResolvedValue(owned()),
+    };
+    applications = {
+      find: vi.fn().mockResolvedValue([
+        { id: 'a', internshipId: owned().id },
+        { id: 'b', internshipId: owned().id },
+      ]),
+      count: vi.fn().mockResolvedValue(7),
+    };
+    service = new InternshipsService(repo, {} as any, {} as any, applications);
+  });
+
+  it('limits a recruiter to their own posts, with counts and a summary', async () => {
+    const res = await service.listInternships(
+      { page: 2, limit: 5, search: 'dev', status: InternshipStatus.ACTIVE },
+      owner.id,
+    );
+
+    const options = repo.findAndCount.mock.calls[0][0];
+    expect(options.skip).toBe(5);
+    for (const clause of options.where) {
+      expect(clause.recruiter).toEqual({ userId: owner.id });
+      expect(clause.status).toBe(InternshipStatus.ACTIVE);
+    }
+    expect(res.data[0].applicantCount).toBe(2);
+    expect(res.totalPages).toBe(3);
+    expect(res.summary).toEqual({ all: 5, open: 3, closed: 2, applicants: 7 });
+  });
+
+  it('lists every recruiter’s posts when no recruiter is given', async () => {
+    await service.listInternships({});
+
+    expect(repo.findAndCount.mock.calls[0][0].where).toEqual([{}]);
+  });
+
+  it('shows one internship only to its recruiter or an admin', async () => {
+    await expect(service.getInternship(owner, 'x')).resolves.not.toHaveProperty('recruiter');
+    await expect(service.getInternship(admin, 'x')).resolves.toBeDefined();
+    await expect(
+      service.getInternship({ ...owner, id: 'someone-else' }, 'x'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
