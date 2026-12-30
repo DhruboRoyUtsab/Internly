@@ -13,7 +13,7 @@ interface Email {
  */
 function pageLink(path: string, label: string): string {
   const url = allowedOrigins(process.env.FRONTEND_URL)[0] + path;
-  return `<a href="${escapeHtml(url)}" style="color:#0f766e;font-weight:600;">${label}</a>`;
+  return `<a href="${escapeHtml(url)}" style="color:#1d4ed8;font-weight:600;">${label}</a>`;
 }
 
 export function verifyAccountEmail(fullName: string, token: string): Email {
