@@ -190,3 +190,75 @@ describe('InternshipsService (recruiter and admin lists)', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
+
+describe('InternshipsService (create, update and delete)', () => {
+  const owner = { id: 'user-1', email: 'r@x.test', role: UserRole.RECRUITER };
+  const other = { id: 'user-2', email: 'o@x.test', role: UserRole.RECRUITER };
+  const admin = { id: 'admin-1', email: 'a@x.test', role: UserRole.ADMIN };
+  const dto = {
+    title: 'Backend Intern',
+    companyName: 'Acme',
+    description: 'Build and maintain NestJS services.',
+    workMode: WorkMode.HYBRID,
+    deadline: '2027-01-20T23:59:59+06:00',
+  };
+  let repo: any;
+  let recruiters: any;
+  let service: InternshipsService;
+
+  beforeEach(() => {
+    repo = {
+      create: vi.fn((value) => value),
+      save: vi.fn(async (value) => value),
+      findOne: vi.fn().mockResolvedValue({ id: 'i-1', recruiter: { userId: owner.id } }),
+      update: vi.fn(),
+      delete: vi.fn(),
+      remove: vi.fn(),
+    };
+    recruiters = { getRecruiterProfile: vi.fn().mockResolvedValue({ id: 'profile-1' }) };
+    service = new InternshipsService(repo, recruiters, {} as any, {} as any);
+  });
+
+  it('posts under the signed-in recruiter', async () => {
+    const saved = await service.createInternship(owner.id, dto);
+
+    expect(recruiters.getRecruiterProfile).toHaveBeenCalledWith(owner.id);
+    expect(saved.recruiter).toEqual({ id: 'profile-1' });
+    expect(saved.deadline).toEqual(new Date(dto.deadline));
+  });
+
+  it('refuses to post without a recruiter profile', async () => {
+    recruiters.getRecruiterProfile.mockResolvedValue(null);
+
+    await expect(service.createInternship(owner.id, dto)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it('lets the owner and an admin update', async () => {
+    await service.updateInternship(owner, 'i-1', { title: 'New title' });
+    await service.updateInternship(admin, 'i-1', { status: InternshipStatus.INACTIVE });
+
+    expect(repo.update).toHaveBeenNthCalledWith(1, { id: 'i-1' }, { title: 'New title' });
+    expect(repo.update).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps other recruiters from updating or deleting', async () => {
+    await expect(service.updateInternship(other, 'i-1', { title: 'x' })).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(service.deleteInternship(other, 'i-1')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.delete).not.toHaveBeenCalled();
+    expect(repo.remove).not.toHaveBeenCalled();
+  });
+
+  it('lets the owner delete', async () => {
+    await service.deleteInternship(owner, 'i-1');
+
+    expect(repo.delete.mock.calls.length + repo.remove.mock.calls.length).toBe(1);
+  });
+});
