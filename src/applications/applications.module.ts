@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ApplicationInsightsService } from './application-insights.service.js';
 import { ApplicationsService } from './applications.service.js';
 import { ApplicationsController } from './applications.controller.js';
 import { Application } from './entities/application.entity.js';
@@ -29,6 +30,6 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module.js';
     SubscriptionsModule,
   ],
   controllers: [ApplicationsController],
-  providers: [ApplicationsService],
+  providers: [ApplicationsService, ApplicationInsightsService],
 })
 export class ApplicationsModule {}

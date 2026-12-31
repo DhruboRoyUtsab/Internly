@@ -150,7 +150,8 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Student profile admin | `GET /student-profile`, `DELETE /student-profile/:id`, `DELETE /student-profile/soft/:id` | Admin |
 | Student verification | `POST /student-verification`, `GET /student-verification/me`, `GET /student-verification/:id`, `GET /student-verification/:id/document`, `GET /student-verification/user/:userId` | Owning student / admin |
 | Verification admin | `GET /student-verification`, `PATCH /student-verification/:id/review`, `DELETE` routes | Admin |
-| Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/:id`, `GET /applications/:id/history`, `GET /applications/:id/resume` | Students |
+| Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/me/progress`, `GET /applications/:id`, `GET /applications/:id/history`, `GET /applications/:id/resume` | Students |
+| Reply times | `GET /internships/:id/reply-stats`: how often and how fast the recruiter answers, from applications sent 7 to 180 days ago | Signed in |
 | Applicant management | `GET /internships/:id/applications`, `PATCH /applications/:id/status` | Owning recruiter (listing also admin) |
 | Saved internships | `/saved-internships` | Students |
 | Saved searches | `/saved-searches` (CRUD, `PATCH /:id/alert-toggle`) | Students |
