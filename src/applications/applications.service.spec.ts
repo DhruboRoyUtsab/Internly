@@ -163,6 +163,7 @@ describe('ApplicationsService', () => {
       expect(queryRunner.release).toHaveBeenCalledOnce();
       expect(emails.sendApplicationSubmittedEmail).toHaveBeenCalledExactlyOnceWith(student.email, {
         studentName: 'Sam Student',
+        applicationId: 'app-1',
         internshipTitle: 'Backend Intern',
         companyName: 'Novatech',
       });

@@ -185,6 +185,7 @@ export class ApplicationsService {
           user.email,
           {
             studentName,
+            applicationId: application.id,
             internshipTitle: internship.title,
             companyName: internship.companyName,
           },
