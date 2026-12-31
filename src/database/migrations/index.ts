@@ -1,5 +1,10 @@
+import { AddApplicationRemindedAt1798732483605 } from './1798732483605-AddApplicationRemindedAt.js';
 import { AddResumeFiles1798554093274 } from './1798554093274-AddResumeFiles.js';
 import { InitialSchema1798552001071 } from './1798552001071-InitialSchema.js';
 
 /** Every migration, oldest first. `npm run migration:generate` adds new ones here. */
-export const migrations = [InitialSchema1798552001071, AddResumeFiles1798554093274];
+export const migrations = [
+  InitialSchema1798552001071,
+  AddResumeFiles1798554093274,
+  AddApplicationRemindedAt1798732483605,
+];
