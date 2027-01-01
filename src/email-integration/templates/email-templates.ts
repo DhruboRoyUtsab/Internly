@@ -1,3 +1,5 @@
+import { REJECTION_REASONS } from '../../applications/constants/rejection-reason.constant.js';
+import type { RejectionReason } from '../../applications/constants/rejection-reason.constant.js';
 import { escapeHtml } from '../../common/utils/escape-html.js';
 import { allowedOrigins } from '../../common/utils/http-config.js';
 import { emailButton, emailCard, emailNote } from '../../mail/email-layout.js';
@@ -15,6 +17,8 @@ export interface ApplicationStatusUpdatedEmailData {
   companyName: string;
   newStatus: string;
   note?: string;
+  /** Only for a rejection. */
+  reason?: RejectionReason;
 }
 
 export interface InternshipMatchEmailData {
@@ -58,9 +62,13 @@ export function applicationStatusUpdatedTemplate(
   return emailCard({
     heading: `Hi ${escapeHtml(data.studentName)},`,
     body: `The status of your application for ${escapeHtml(data.internshipTitle)} at ${escapeHtml(data.companyName)} changed to ${escapeHtml(statusName(data.newStatus))}.`,
-    extra: data.note
-      ? emailNote('Recruiter note', escapeHtml(data.note), 'white-space:pre-line;')
-      : '',
+    extra: [
+      data.reason && emailNote('Reason', REJECTION_REASONS[data.reason]),
+      data.note &&
+        emailNote('Recruiter note', escapeHtml(data.note), 'white-space:pre-line;'),
+    ]
+      .filter(Boolean)
+      .join(''),
     footer: ACCOUNT,
   });
 }

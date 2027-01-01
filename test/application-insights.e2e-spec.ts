@@ -119,6 +119,7 @@ describe('Reply times and application progress (e2e)', () => {
       reviewed: 0,
       shortlisted: 0,
       offered: 0,
+      rejectionReasons: [],
     });
 
     const [{ id }] = await app.dataSource.query(
@@ -136,7 +137,50 @@ describe('Reply times and application progress (e2e)', () => {
       reviewed: 3,
       shortlisted: 2,
       offered: 1,
+      // From before recruiters had to choose one.
+      rejectionReasons: [],
     });
     expect((await progress(recruiter)).status).toBe(403);
+  });
+
+  it('takes a reason from the recruiter and counts it for the student', async () => {
+    const [{ id }] = await app.dataSource.query(
+      'SELECT id FROM student_profiles WHERE user_id = $1',
+      [student.id],
+    );
+    const titles = ['Cloud Intern', 'Linux Intern', 'Design Intern'];
+    const reasons = ['MISSING_SKILL', 'MISSING_SKILL', 'POSITION_FILLED'];
+    for (const [index, title] of titles.entries()) {
+      const internshipId = await post(recruiter, title);
+      await add(internshipId, 1, [], id);
+      const [application] = await app.dataSource.query(
+        'SELECT id FROM applications WHERE internship_id = $1',
+        [internshipId],
+      );
+      const reject = (body: object) =>
+        app.call('patch', `/applications/${application.id}/status`, {
+          token: recruiter.accessToken,
+          body: { status: 'REJECTED', ...body },
+        });
+      expect((await reject({})).status).toBe(400);
+      expect((await reject({ reason: 'BORED' })).status).toBe(400);
+      expect((await reject({ reason: 'OTHER' })).status).toBe(400);
+      expect((await reject({ reason: reasons[index] })).status).toBe(200);
+
+      const history = await app.call('get', `/applications/${application.id}/history`, {
+        token: student.accessToken,
+      });
+      expect(history.data.at(-1)).toMatchObject({
+        toStatus: 'REJECTED',
+        reason: reasons[index],
+      });
+    }
+    const { data } = await app.call('get', '/applications/me/progress', {
+      token: student.accessToken,
+    });
+    expect(data.rejectionReasons).toEqual([
+      { reason: 'MISSING_SKILL', count: 2 },
+      { reason: 'POSITION_FILLED', count: 1 },
+    ]);
   });
 });

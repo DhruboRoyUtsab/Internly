@@ -35,6 +35,18 @@ describe('application and alert emails', () => {
     expect(withNote).toContain('&lt;i&gt;Hi&lt;/i&gt;');
   });
 
+  it('says why an application was rejected', () => {
+    const html = applicationStatusUpdatedTemplate({
+      ...data,
+      newStatus: 'REJECTED',
+      reason: 'MISSING_SKILL',
+      note: 'We need Docker.',
+    });
+    expect(html).toContain('changed to Rejected.');
+    expect(html.indexOf('Missing a skill')).toBeGreaterThan(0);
+    expect(html.indexOf('We need Docker.')).toBeGreaterThan(html.indexOf('Missing a skill'));
+  });
+
   it('links a match to the internship, with the deadline in Dhaka time', () => {
     const html = internshipMatchTemplate({
       ...data,

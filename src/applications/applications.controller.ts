@@ -166,7 +166,11 @@ export class ApplicationsController {
     );
   }
 
-  @ApiOperation({ summary: 'Change application status' })
+  @ApiOperation({
+    summary: 'Change application status',
+    description:
+      'A rejection needs a `reason`. The reason OTHER also needs a `note`.',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.RECRUITER)
   @Patch('applications/:id/status')

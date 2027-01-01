@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -316,6 +317,14 @@ export class ApplicationsService {
       );
     }
 
+    const reason = dto.status === 'REJECTED' ? dto.reason : undefined;
+    if (dto.status === 'REJECTED' && !reason) {
+      throw new BadRequestException('Choose a reason for the rejection.');
+    }
+    if (reason === 'OTHER' && !dto.note?.trim()) {
+      throw new BadRequestException('Explain the other reason in the note.');
+    }
+
     const studentProfile = await this.studentProfilesRepository.findOne({
       where: { id: application.studentProfileId },
       relations: { user: true },
@@ -337,6 +346,7 @@ export class ApplicationsService {
           fromStatus: previousStatus,
           toStatus: dto.status,
           note: dto.note ?? null,
+          reason: reason ?? null,
         }),
       );
 
@@ -364,6 +374,7 @@ export class ApplicationsService {
             companyName: internship.companyName,
             newStatus: dto.status,
             note: dto.note,
+            reason,
           },
         );
       }

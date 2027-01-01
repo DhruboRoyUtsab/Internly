@@ -1,10 +1,11 @@
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { Notification } from '../notifications/entities/notification.entity.js';
 import type { DocumentFile } from '../student-verification/document-file.js';
 import { ApplicationsService } from './applications.service.js';
 import { APPLICATION_STATUSES } from './constants/application-status.constant.js';
+import type { RejectionReason } from './constants/rejection-reason.constant.js';
 import { ApplicationStatusHistory } from './entities/application-status-history.entity.js';
 import { Application } from './entities/application.entity.js';
 import { ResumeFile } from './entities/resume-file.entity.js';
@@ -349,8 +350,12 @@ describe('ApplicationsService', () => {
   });
 
   describe('changing the status', () => {
-    const move = (status: string, by = recruiter, note?: string) =>
-      service.updateStatus(by, 'app-1', { status, note });
+    const move = (
+      status: string,
+      by = recruiter,
+      note?: string,
+      reason: RejectionReason | undefined = status === 'REJECTED' ? 'POSITION_FILLED' : undefined,
+    ) => service.updateStatus(by, 'app-1', { status, note, reason });
 
     const allowed = [
       'APPLIED > UNDER_REVIEW',
@@ -385,6 +390,7 @@ describe('ApplicationsService', () => {
           fromStatus: 'APPLIED',
           toStatus: 'UNDER_REVIEW',
           note: 'Nice project',
+          reason: null,
         },
       ]);
       expect(saved(Notification)).toMatchObject([
@@ -405,6 +411,36 @@ describe('ApplicationsService', () => {
       await move('REJECTED');
       expect(saved(Notification)).toHaveLength(notifications);
       expect(emails.sendApplicationStatusUpdatedEmail).toHaveBeenCalledTimes(mails);
+    });
+
+    it('saves and sends the reason of a rejection', async () => {
+      application();
+      await move('REJECTED', recruiter, 'We need Docker.', 'MISSING_SKILL');
+      const told = { note: 'We need Docker.', reason: 'MISSING_SKILL' };
+      expect(saved(ApplicationStatusHistory)).toMatchObject([told]);
+      expect(emails.sendApplicationStatusUpdatedEmail).toHaveBeenCalledWith(
+        student.email,
+        expect.objectContaining(told),
+      );
+    });
+
+    it('does not reject without an explanation', async () => {
+      const reject = (note?: string, reason?: RejectionReason) => {
+        application();
+        return service.updateStatus(recruiter, 'app-1', { status: 'REJECTED', note, reason });
+      };
+      await expect(reject('Sorry')).rejects.toThrow(BadRequestException);
+      await expect(reject('  ', 'OTHER')).rejects.toThrow(BadRequestException);
+      expect(saved(ApplicationStatusHistory)).toEqual([]);
+      expect(await reject('We stopped the project.', 'OTHER')).toMatchObject({
+        status: 'REJECTED',
+      });
+    });
+
+    it('keeps no reason for another status', async () => {
+      application();
+      await move('UNDER_REVIEW', recruiter, undefined, 'OTHER');
+      expect(saved(ApplicationStatusHistory)).toMatchObject([{ reason: null }]);
     });
 
     it('still works when the student is gone', async () => {

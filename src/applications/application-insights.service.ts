@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
+import type { RejectionReason } from './constants/rejection-reason.constant.js';
+
 /** A recruiter gets this long to reply before an application counts. */
 export const DAYS_TO_REPLY = 7;
 /** Older applications say little about how the recruiter works now. */
@@ -23,6 +25,8 @@ export interface ApplicationProgress {
   reviewed: number;
   shortlisted: number;
   offered: number;
+  /** Why they were rejected, the most common reason first. */
+  rejectionReasons: { reason: RejectionReason; count: number }[];
 }
 
 /** Numbers from the dates that every status change leaves behind. */
@@ -75,7 +79,7 @@ export class ApplicationInsightsService {
 
   /** The steps the user's applications reached, also when they were rejected later. */
   async progress(userId: string): Promise<ApplicationProgress> {
-    const [row]: ApplicationProgress[] = await this.dataSource.query(
+    const [row]: Omit<ApplicationProgress, 'rejectionReasons'>[] = await this.dataSource.query(
       `SELECT count(*)::int AS applied,
               (count(*) FILTER (WHERE a.status <> 'APPLIED'))::int AS reviewed,
               (count(*) FILTER (WHERE a.status IN ('SHORTLISTED', 'OFFERED') OR EXISTS (
@@ -88,6 +92,17 @@ export class ApplicationInsightsService {
         WHERE p.user_id = $1 AND p.deleted_at IS NULL`,
       [userId],
     );
-    return row;
+    const rejectionReasons: ApplicationProgress['rejectionReasons'] =
+      await this.dataSource.query(
+        `SELECT h.reason, count(*)::int AS count
+           FROM application_status_history h
+           JOIN applications a ON a.id = h.application_id
+           JOIN student_profiles p ON p.id = a.student_profile_id
+          WHERE p.user_id = $1 AND p.deleted_at IS NULL AND h.reason IS NOT NULL
+          GROUP BY h.reason
+          ORDER BY count DESC, h.reason`,
+        [userId],
+      );
+    return { ...row, rejectionReasons };
   }
 }
