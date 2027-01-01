@@ -44,7 +44,7 @@ cp .env.example .env   # then edit the values
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME` | Credentials for the admin seed script |
 
-The currency comes from the subscription plan. The checkout success URL comes from the request body and defaults to `http://localhost:5173/payment/success`. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
+The currency comes from the subscription plan. After checkout, students return to `/payment/success` or `/payment/cancel` on the first address in `FRONTEND_URL`, unless the request body has other URLs. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
 
 ### Run
 
@@ -114,6 +114,7 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
   - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
+  - A full refund (`POST /admin/payments/:id/refund`) ends Premium at once, also in Stripe. A partial refund does not, and neither does refunding an older month when a later payment covers the current period.
 
 ## API overview
 
@@ -168,6 +169,8 @@ See Swagger UI for request bodies and response shapes.
 ### Notes
 
 - Premium-only (`PREMIUM_EXCLUSIVE`) internships can be applied to only by students with active Premium.
+- `GET /recommendations` compares the skills in the student's profile with the skills of open internships they have not applied to. `matchScore` is the share of the listed skills the student has. `needsSkills` is `true` when the profile has no skills yet.
+- `GET /internships/:id/insights` counts the real applications. Universities and skills are shown only when at least 5 applicants filled them in, and never for a group of one.
 - Malformed ids in route parameters return `400`, not `500`.
 - When creating a student profile or verification request, `userId` is optional for students (it defaults to the logged-in student; another user's id is rejected) and required for admins.
 
