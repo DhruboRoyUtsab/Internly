@@ -3,6 +3,7 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -77,6 +78,18 @@ export class PaymentsService {
     const plan = await this.planRepository.findOne({ where: { id: dto.planId, isActive: true } });
     if (!plan) {
       throw new NotFoundException(`Active premium plan with ID "${dto.planId}" not found.`);
+    }
+
+    const existing = await this.subscriptionRepository.findOne({
+      where: { userId },
+      order: { createdAt: 'DESC' },
+    });
+    const stillRunning =
+      existing?.status === SubscriptionStatus.PAST_DUE ||
+      (existing?.status === SubscriptionStatus.ACTIVE &&
+        (!existing.currentPeriodEnd || existing.currentPeriodEnd > new Date()));
+    if (stillRunning) {
+      throw new ConflictException('You already have an active Premium subscription.');
     }
 
     const [website] = allowedOrigins(process.env.FRONTEND_URL);

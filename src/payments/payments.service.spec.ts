@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PaymentsService } from './payments.service.js';
 import { PaymentStatus } from '../common/enums/payment-status.enum.js';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js';
 
 describe('PaymentsService', () => {
   let service: PaymentsService;
@@ -125,6 +126,44 @@ describe('PaymentsService', () => {
           cancelUrl: 'https://internly.test/payment/cancel',
         }),
       );
+    });
+
+    it('refuses checkout when the student already has a running subscription', async () => {
+      mockUserRepo.findOne.mockResolvedValue({
+        id: 'u1',
+        email: 's@internly.test',
+        emailVerified: true,
+      });
+      mockPlanRepo.findOne.mockResolvedValue({ id: 'plan-1', name: 'Premium', price: 4.99, currency: 'USD' });
+      mockSubscriptionRepo.findOne.mockResolvedValue({
+        id: 'sub-1',
+        userId: 'u1',
+        status: SubscriptionStatus.ACTIVE,
+        currentPeriodEnd: new Date(Date.now() + 86_400_000),
+      });
+
+      await expect(service.createCheckoutSession('u1', { planId: 'plan-1' })).rejects.toThrow(
+        ConflictException,
+      );
+      expect(mockStripeService.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it('allows checkout when an older subscription has ended or expired', async () => {
+      mockUserRepo.findOne.mockResolvedValue({
+        id: 'u1',
+        email: 's@internly.test',
+        emailVerified: true,
+      });
+      mockPlanRepo.findOne.mockResolvedValue({ id: 'plan-1', name: 'Premium', price: 4.99, currency: 'USD' });
+      mockSubscriptionRepo.findOne.mockResolvedValue({
+        id: 'sub-1',
+        userId: 'u1',
+        status: SubscriptionStatus.ACTIVE,
+        currentPeriodEnd: new Date(Date.now() - 86_400_000),
+      });
+
+      await service.createCheckoutSession('u1', { planId: 'plan-1' });
+      expect(mockStripeService.createCheckoutSession).toHaveBeenCalled();
     });
   });
 
