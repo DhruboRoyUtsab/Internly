@@ -19,11 +19,8 @@ export class PlansService implements OnModuleInit {
   }
 
   private async seedDefaultPremiumPlan(): Promise<void> {
-    const existing = await this.planRepository.findOne({
-      where: { name: 'Premium Student Plan' },
-    });
-
-    if (!existing) {
+    // Not by name: an admin can rename the plan, and a second one would appear.
+    if (!(await this.planRepository.exists())) {
       const defaultPlan = this.planRepository.create({
         name: 'Premium Student Plan',
         description:
