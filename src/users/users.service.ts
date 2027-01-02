@@ -31,7 +31,7 @@ export class UsersService {
       await this.logRemoval(admin, 'USER_DELETED', user);
       return `User deleted Successfully id ${id}`;
     }
-    return 'User not Found';
+    throw new NotFoundException('User not found');
   }
 
   async deleteUserSoft(id: string, admin: AuthenticatedUser): Promise<string> {
@@ -43,7 +43,7 @@ export class UsersService {
       await this.logRemoval(admin, 'USER_HIDDEN', user);
       return `User deleted Successfully id ${id}`;
     }
-    return 'User not Found';
+    throw new NotFoundException('User not found');
   }
 
   /** Same rule as for roles and suspension. It also keeps the last admin in place. */

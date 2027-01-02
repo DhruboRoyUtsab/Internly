@@ -48,13 +48,17 @@ describe('Admin dashboard (e2e)', () => {
   });
 
   it('adds up payments minus refunds, without failed or open ones', async () => {
-    expect((await load('revenue')).map(({ amount }: { amount: number }) => amount)).toEqual([
-      0, 0, 0, 0, 0, 0,
-    ]);
-    const pay = (status: string, amount: number, refunded: number, ago: number) =>
+    expect(await load('revenue')).toEqual([]);
+    const pay = (
+      status: string,
+      amount: number,
+      refunded: number,
+      ago: number,
+      currency = 'USD',
+    ) =>
       app.dataSource.query(
-        `INSERT INTO payments (user_id, status, amount, refunded_amount, created_at)
-         VALUES ('${student.id}', '${status}', ${amount}, ${refunded}, ${monthStart(ago)})`,
+        `INSERT INTO payments (user_id, status, amount, refunded_amount, created_at, currency)
+         VALUES ('${student.id}', '${status}', ${amount}, ${refunded}, ${monthStart(ago)}, '${currency}')`,
       );
     await pay('SUCCEEDED', 4.99, 0, 0);
     await pay('SUCCEEDED', 4.99, 0, 0);
@@ -64,14 +68,22 @@ describe('Admin dashboard (e2e)', () => {
     await pay('PENDING', 100, 0, 0);
     await pay('SUCCEEDED', 10, 0, 3);
 
-    const months = await load('revenue');
-    expect(months.map(({ amount }: { amount: number }) => amount)).toEqual([
-      0,
-      0,
-      10,
-      0,
-      0,
-      expect.closeTo(12.97, 5),
+    await pay('SUCCEEDED', 500, 0, 0, 'BDT');
+
+    const series: { currency: string; months: { amount: number }[] }[] = await load('revenue');
+    expect(
+      series.map(({ currency, months }) => [currency, months.map(({ amount }) => amount)]),
+    ).toEqual([
+      ['BDT', [0, 0, 0, 0, 0, 500]],
+      ['USD', [0, 0, 10, 0, 0, expect.closeTo(12.97, 5)]],
+    ]);
+
+    const overview = await app.call('get', '/admin/analytics/overview', {
+      token: admin.accessToken,
+    });
+    expect(overview.data.revenue).toMatchObject([
+      { currency: 'BDT', total: 500, refunded: 0 },
+      { currency: 'USD', total: 22.97, refunded: 6.99 },
     ]);
   });
 });

@@ -18,6 +18,19 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
+/** What a hidden profile looks like once the student starts over. */
+const BLANK_PROFILE = {
+  institution: null,
+  degreeProgram: null,
+  department: null,
+  studyYear: null,
+  graduationYear: null,
+  skills: null,
+  interests: null,
+  portfolioUrl: null,
+  deleteAt: null,
+};
+
 @Injectable()
 export class StudentProfileService {
   constructor(
@@ -91,7 +104,13 @@ export class StudentProfileService {
       Object.entries(fields).filter(([, value]) => value !== undefined),
     );
 
-    const exist = await this.profileRepo.findOneBy({ userId });
+    // user_id is unique even for hidden rows, so a hidden profile must be found here and
+    // reused. It starts empty, and the student's applications stay linked to it.
+    const exist = await this.profileRepo.findOne({ where: { userId }, withDeleted: true });
+    if (exist?.deleteAt) {
+      await this.profileRepo.update(exist.id, { ...BLANK_PROFILE, ...updates } as object);
+      return this.getStudentProfileById(exist.id);
+    }
     if (exist) {
       // Registration provisions an empty profile, so treat this endpoint
       // as an upsert: fill in / update the existing profile instead of failing.
@@ -181,7 +200,7 @@ export class StudentProfileService {
       await this.logRemoval(admin, 'STUDENT_PROFILE_DELETED', profile);
       return `Student profile Deleted Successfully id ${id}`;
     }
-    return 'Student profile not Found';
+    throw new NotFoundException('Student profile not found!');
   }
 
   async deleteStudentProfileSoft(id: string, admin: AuthenticatedUser): Promise<string> {
@@ -192,7 +211,7 @@ export class StudentProfileService {
       await this.logRemoval(admin, 'STUDENT_PROFILE_HIDDEN', profile);
       return `Student profile Deleted Successfully id ${id}`;
     }
-    return 'Student profile not Found';
+    throw new NotFoundException('Student profile not found!');
   }
 
   private async logRemoval(

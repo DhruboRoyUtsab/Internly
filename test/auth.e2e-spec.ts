@@ -35,6 +35,28 @@ describe('Accounts and sessions (e2e)', () => {
     expect(profile.status).toBe(200);
   });
 
+  it('refuses names made only of spaces, and trims the others', async () => {
+    const register = (role: string, fullName: string) =>
+      app.call('post', `/auth/register/${role}`, {
+        body: { fullName, email: `${role}-name@example.test`, password: 'Str0ngPass1' },
+      });
+    for (const role of ['student', 'recruiter']) {
+      expect((await register(role, '   ')).status).toBe(400);
+      expect((await register(role, ' Ada ')).data.fullName).toBe('Ada');
+    }
+  });
+
+  it('keeps only web addresses as portfolio links', async () => {
+    const { accessToken: token } = await app.createAccount('student');
+    const save = (portfolioUrl: string | null) =>
+      app.call('post', '/student-profile', { token, body: { portfolioUrl } });
+    for (const unsafe of ['javascript:alert(1)', 'data:text/html,x', 'ada.dev']) {
+      expect((await save(unsafe)).status).toBe(400);
+    }
+    expect((await save('https://ada.dev/work')).status).toBe(201);
+    expect((await save(null)).data.portfolioUrl).toBeNull();
+  });
+
   it('refuses wrong passwords and missing or made-up tokens', async () => {
     const { email } = await app.createAccount('student');
     expect((await app.login(email, 'Wr0ngPass1')).status).toBe(401);

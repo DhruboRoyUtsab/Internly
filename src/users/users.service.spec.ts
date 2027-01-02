@@ -46,10 +46,10 @@ describe('UsersService', () => {
       });
     });
 
-    it('logs nothing when there was nobody to remove', async () => {
+    it('answers 404 and logs nothing when there was nobody to remove', async () => {
       userRepo.findOne.mockResolvedValue(null);
       userRepo[repoMethod].mockResolvedValue({ affected: 0 });
-      expect(await service[method]('nope', admin)).toBe('User not Found');
+      await expect(service[method]('nope', admin)).rejects.toThrow(NotFoundException);
       expect(auditLogs.log).not.toHaveBeenCalled();
     });
 

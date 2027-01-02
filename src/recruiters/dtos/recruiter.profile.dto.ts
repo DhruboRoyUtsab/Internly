@@ -1,9 +1,11 @@
 import { IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator';
+import { Trim } from '../../common/decorators/trim.decorator.js';
 
 
 export class RecruiterProfileDto {
 
     @IsOptional()
+    @Trim()
     @IsString()
     @MaxLength(100)
     @MinLength(2)

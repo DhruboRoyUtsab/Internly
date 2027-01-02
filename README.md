@@ -44,7 +44,7 @@ cp .env.example .env   # then edit the values
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME` | Credentials for the admin seed script |
 
-The currency comes from the subscription plan. After checkout, students return to `/payment/success` or `/payment/cancel` on the first address in `FRONTEND_URL`, unless the request body has other URLs. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
+The currency comes from the subscription plan. After checkout, students return to `/payment/success` or `/payment/cancel` on the first address in `FRONTEND_URL`, unless the request body has other URLs on one of those addresses. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
 
 ### Run
 
@@ -106,15 +106,18 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Students must be approved through student verification before they can apply. They upload a PDF, JPG or PNG (max 5 MB) as the `document` field of a multipart form. It is stored in the database, and only that student and admins can open it.
 - Students can add a resume when they apply (PDF, max 5 MB): send the application as a multipart form with the file in the `resume` field. It is stored in the database. Only that student, the recruiter who posted the internship and admins can open it.
 - Students choose in their alert preferences what they hear about and how. `applicationUpdates` covers sent applications and status changes, `internshipAlerts` covers saved searches, and `emailEnabled` and `inAppEnabled` switch each channel. Account emails, such as verification and password reset, are always sent.
+- Deleting an internship tells its applicants in the app (part of `applicationUpdates`), and they can still open their application. A reviewed verification document always gives the student an in-app notification.
+- While a recruiter is suspended or hidden, their internships are off the public pages and recommendations and take no applications.
 - A recruiter gets an in-app notification for each new application to their internships.
 - A saved search takes the filters of `GET /public/internships`: `search`, `location`, `workMode` and `sortBy`. With `alertEnabled`, the student hears about each newly posted internship that matches, once per internship.
 - Applications and saved internships include a short summary of the internship, and applicant lists include the student and the resume's name and size. Premium-only internship details are left out.
 - Suspending, reactivating, changing the role of or deleting a user, approving, rejecting or deleting a verification, and deleting a student profile are written to the audit log.
 - Admins cannot suspend, demote or delete themselves.
 - Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
-  - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
+  - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
-  - In demo mode, `POST /webhooks/stripe` accepts unsigned events for local tries, and refuses all of them in production and Docker.
+  - In demo mode, `POST /webhooks/stripe` accepts unsigned events only when `NODE_ENV` is `development` or `test`, so never in Docker or on a server.
+  - Only students with a verified email can pay, and only when they have no running subscription. After a failed renewal, `POST /subscriptions/cancel` ends the subscription at once, and the student can subscribe again.
   - A full refund (`POST /admin/payments/:id/refund`) ends Premium at once, also in Stripe. A partial refund does not, and neither does refunding an older month when a later payment covers the current period.
 
 ## API overview
@@ -165,10 +168,10 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Notifications | `/notifications`, `/notifications/unread-count`, `PATCH /notifications/read-all`, `PATCH /notifications/:id/read` | Signed in |
 | Plans | `GET /subscription-plans`, `GET /subscription-plans/:id` (admin can create/update/delete) | Anyone / admin |
 | Subscriptions | `GET /subscriptions/my-subscription`, `POST /subscriptions/cancel` | Signed in |
-| Payments | `POST /payments/demo-pay`, `POST /payments/checkout-session`, `GET /payments/history`, `GET /payments/:id` (own only) | Signed in |
+| Payments | `POST /payments/demo-pay`, `POST /payments/checkout-session`, `GET /payments/history`, `GET /payments/:id` (own only) | Signed in; paying is for students |
 | Stripe webhook | `POST /webhooks/stripe` | Stripe |
 | Premium features | `GET /recommendations`, `GET /internships/:id/insights` | Premium students / admin |
-| Admin | `/admin/users`, `/admin/dashboard/sign-ups`, `/admin/dashboard/revenue`, `/admin/payments`, `/admin/subscriptions`, `/admin/analytics/overview`, `/admin/audit-logs` | Admin |
+| Admin (revenue is per currency) | `/admin/users`, `/admin/dashboard/sign-ups`, `/admin/dashboard/revenue`, `/admin/payments`, `/admin/subscriptions`, `/admin/analytics/overview`, `/admin/audit-logs` | Admin |
 
 See Swagger UI for request bodies and response shapes.
 

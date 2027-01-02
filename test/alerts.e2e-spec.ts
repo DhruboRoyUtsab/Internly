@@ -210,7 +210,13 @@ describe('Notifications, preferences and saved search alerts (e2e)', () => {
       const student = await studentWith(undefined, { filters: { search: 'golang' } });
       const edited = await post({ title: 'Data Entry Intern' });
       await as(recruiter, 'patch', `/internships/${edited}`, { title: 'Golang Intern' });
-      await post({ title: 'Golang Intern (old)', deadline: '2020-01-01T00:00:00.000Z' });
+      // The API refuses a past deadline, so this one is saved directly.
+      await app.dataSource.getRepository('Internship').save({
+        title: 'Golang Intern (old)',
+        companyName: 'Cloudline Systems',
+        description: 'Too late to apply.',
+        deadline: new Date('2020-01-01'),
+      });
       await app.dataSource
         .transaction(async (manager) => {
           await manager.save(

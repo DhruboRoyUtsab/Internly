@@ -1,11 +1,15 @@
 import { PartialType } from '@nestjs/swagger';
-import { IsEnum, IsOptional } from 'class-validator';
+import { IsEnum } from 'class-validator';
+import { NotNull } from '../../common/decorators/not-null.decorator.js';
 import { CreateInternshipDto } from './create.internship.dto.js';
 import { InternshipStatus } from '../enums/internships.enum.js';
 
-export class UpdateInternshipDto extends PartialType(CreateInternshipDto) {
+// Any field can be left out, but null only clears the optional ones.
+export class UpdateInternshipDto extends PartialType(CreateInternshipDto, {
+  skipNullProperties: false,
+}) {
   /** Set to INACTIVE to stop accepting applications (hides it from the public listing). */
-  @IsOptional()
+  @NotNull()
   @IsEnum(InternshipStatus, { message: 'status must be one of ACTIVE, INACTIVE' })
   status?: InternshipStatus;
 }

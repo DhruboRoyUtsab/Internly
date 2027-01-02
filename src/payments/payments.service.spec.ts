@@ -68,6 +68,7 @@ describe('PaymentsService', () => {
         status: 'succeeded',
       }),
       findPaymentIntent: vi.fn().mockResolvedValue(null),
+      cancelSubscription: vi.fn(),
     };
 
     mockSubscriptionsService = { cancelAdmin: vi.fn().mockResolvedValue({}) };
@@ -91,6 +92,12 @@ describe('PaymentsService', () => {
 
     mockDataSource = {
       createQueryRunner: vi.fn(() => mockQueryRunner),
+      transaction: vi.fn((work) =>
+        work({
+          findOne: (_entity: unknown, options: unknown) => mockPaymentRepo.findOne(options),
+          save: mockPaymentRepo.save,
+        }),
+      ),
     };
 
     service = new PaymentsService(
@@ -291,6 +298,7 @@ describe('PaymentsService', () => {
       mockStripeEventRepo.findOne.mockResolvedValue(null);
       mockQueryRunner.manager.findOne
         .mockResolvedValueOnce({ id: 'plan-499', price: 4.99, currency: 'USD' }) // Plan
+        .mockResolvedValueOnce({ id: 'student-123' }) // Lock
         .mockResolvedValueOnce(null); // Existing sub
 
       const result = await service.handleWebhook('raw_payload', 'sig_123');
@@ -320,6 +328,7 @@ describe('PaymentsService', () => {
       mockStripeEventRepo.findOne.mockResolvedValue(null);
       mockQueryRunner.manager.findOne
         .mockResolvedValueOnce({ id: 'plan-1', price: 4.99, currency: 'USD' })
+        .mockResolvedValueOnce({ id: 'u1' })
         .mockResolvedValueOnce({ id: 'sub-1', status: 'CANCELED', endedAt: new Date() });
 
       await service.handleWebhook('raw', 'sig');
@@ -330,6 +339,77 @@ describe('PaymentsService', () => {
       expect(mockQueryRunner.manager.save).toHaveBeenCalledWith(
         expect.objectContaining({ stripeSubscriptionId: 'sub_2', endedAt: null }),
       );
+    });
+  });
+
+  describe('checkout.session.completed next to another subscription', () => {
+    const DAY = 86_400_000;
+    const complete = async (existing: object) => {
+      mockStripeService.constructWebhookEvent.mockReturnValue({
+        id: 'evt_2',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_2',
+            subscription: 'sub_new',
+            metadata: { userId: 'u1', planId: 'plan-1' },
+          },
+        },
+      });
+      mockStripeEventRepo.findOne.mockResolvedValue(null);
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce({ id: 'plan-1', price: 4.99, currency: 'USD' })
+        .mockResolvedValueOnce({ id: 'u1' })
+        .mockResolvedValueOnce({ id: 'sub-1', ...existing });
+      await service.handleWebhook('raw', 'sig');
+      return mockQueryRunner.manager.save.mock.calls[0][0];
+    };
+    const inDays = (days: number) => new Date(Date.now() + days * DAY);
+
+    it('adds the month and stops the second from charging when a student paid twice', async () => {
+      const saved = await complete({
+        status: SubscriptionStatus.ACTIVE,
+        stripeSubscriptionId: 'sub_old',
+        currentPeriodEnd: inDays(20),
+      });
+      expect(mockStripeService.cancelSubscription).toHaveBeenCalledExactlyOnceWith('sub_new', false);
+      expect(saved.stripeSubscriptionId).toBe('sub_old');
+      expect(saved.currentPeriodEnd.getTime()).toBeGreaterThan(inDays(47).getTime());
+    });
+
+    it('replaces one that was ending, without losing the days left', async () => {
+      const saved = await complete({
+        status: SubscriptionStatus.ACTIVE,
+        stripeSubscriptionId: 'sub_old',
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: inDays(20),
+      });
+      expect(mockStripeService.cancelSubscription).toHaveBeenCalledExactlyOnceWith('sub_old', false);
+      expect(saved).toMatchObject({ stripeSubscriptionId: 'sub_new', cancelAtPeriodEnd: false });
+      expect(saved.currentPeriodEnd.getTime()).toBeGreaterThan(inDays(47).getTime());
+    });
+
+    it('ends the one whose payment failed', async () => {
+      const saved = await complete({
+        status: SubscriptionStatus.PAST_DUE,
+        stripeSubscriptionId: 'sub_old',
+        currentPeriodEnd: inDays(-1),
+      });
+      expect(mockStripeService.cancelSubscription).toHaveBeenCalledExactlyOnceWith('sub_old', false);
+      expect(saved).toMatchObject({ status: 'ACTIVE', stripeSubscriptionId: 'sub_new' });
+    });
+
+    it('does nothing when the same checkout is reported twice', async () => {
+      mockQueryRunner.manager.save.mockClear();
+      const first = await complete({
+        status: SubscriptionStatus.ACTIVE,
+        stripeSubscriptionId: 'sub_new',
+        currentPeriodEnd: inDays(20),
+      });
+      // Only the event itself was saved.
+      expect(first).toMatchObject({ status: 'PROCESSED' });
+      expect(mockStripeService.cancelSubscription).not.toHaveBeenCalled();
+      expect(mockAuditLogsService.log).not.toHaveBeenCalled();
     });
   });
 

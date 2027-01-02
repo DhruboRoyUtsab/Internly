@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -63,8 +64,10 @@ export class AuthService {
     reg: RegisterStudentDto | RegisterRecruiterDto,
     role: string,
   ): Promise<Users> {
-    const mail = await this.userRepo.findOneBy({
-      email: reg.email.toLowerCase(),
+    // Hidden accounts keep their email, so they count too.
+    const mail = await this.userRepo.findOne({
+      where: { email: reg.email.toLowerCase() },
+      withDeleted: true,
     });
     if (mail) {
       throw new ConflictException('Email already Exists!');
@@ -107,12 +110,16 @@ export class AuthService {
       if (error instanceof HttpException) {
         throw error;
       }
+      // Somebody signed up with this email since the check above.
+      if ((error as { code?: string }).code === '23505') {
+        throw new ConflictException('Email already Exists!');
+      }
       this.logger.error(
         `Registration failed for ${reg.email.toLowerCase()}`,
         error instanceof Error ? error.stack : String(error),
       );
-      throw new BadRequestException(
-        'Failed to register user due to DB Error!!!',
+      throw new InternalServerErrorException(
+        'The account could not be created. Please try again.',
       );
     }
 

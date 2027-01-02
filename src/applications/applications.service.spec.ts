@@ -72,7 +72,7 @@ describe('ApplicationsService', () => {
       status: 'ACTIVE',
       visibility: 'STANDARD',
       deadline: new Date(Date.now() + 86_400_000),
-      recruiter: { userId: recruiter.id },
+      recruiter: { userId: recruiter.id, user: { status: 'ACTIVE' } },
     };
     const ids = new Map<unknown, string>([
       [Application, 'app-1'],
@@ -87,6 +87,7 @@ describe('ApplicationsService', () => {
       manager: {
         create: vi.fn((_entity, data) => data),
         save: vi.fn((target, row) => Promise.resolve({ id: ids.get(target), ...row })),
+        update: vi.fn().mockResolvedValue({ affected: 1 }),
       },
     };
     applicationsRepo = {
@@ -213,6 +214,16 @@ describe('ApplicationsService', () => {
       ['is late', () => (internship.deadline = new Date(Date.now() - 1000)), ConflictException],
       ['picks a closed one', () => (internship.status = 'INACTIVE'), ConflictException],
       [
+        'picks one of a suspended recruiter',
+        () => (internship.recruiter.user.status = 'SUSPENDED'),
+        ConflictException,
+      ],
+      [
+        'picks one of a hidden recruiter',
+        () => (internship.recruiter.user = null),
+        ConflictException,
+      ],
+      [
         'picks a Premium one without Premium',
         () => (internship.visibility = 'PREMIUM_EXCLUSIVE'),
         ForbiddenException,
@@ -331,6 +342,15 @@ describe('ApplicationsService', () => {
       },
     );
 
+    it('stays open for the student when the internship was deleted', async () => {
+      application();
+      internship = null;
+      for (const read of Object.values(reads)) {
+        await expect(read(student)).resolves.toBeDefined();
+        await expect(read(otherStudent)).rejects.toThrow(ForbiddenException);
+      }
+    });
+
     it('lists the history from old to new', async () => {
       application();
       await service.findApplicationHistory(student, 'app-1');
@@ -421,6 +441,20 @@ describe('ApplicationsService', () => {
       await expect(move('UNDER_REVIEW')).rejects.toThrow(NotFoundException);
       applicationsRepo.findOne.mockResolvedValue(null);
       await expect(move('UNDER_REVIEW')).rejects.toThrow(NotFoundException);
+    });
+
+    it('refuses when somebody else changed the status in the meantime', async () => {
+      application();
+      queryRunner.manager.update.mockResolvedValue({ affected: 0 });
+      await expect(move('UNDER_REVIEW')).rejects.toThrow(ConflictException);
+      expect(queryRunner.manager.update).toHaveBeenCalledWith(
+        Application,
+        { id: 'app-1', status: 'APPLIED' },
+        { status: 'UNDER_REVIEW' },
+      );
+      expect(queryRunner.rollbackTransaction).toHaveBeenCalledOnce();
+      expect(saved(ApplicationStatusHistory)).toEqual([]);
+      expect(emails.sendApplicationStatusUpdatedEmail).not.toHaveBeenCalled();
     });
 
     it('undoes the step and sends no email when saving fails', async () => {

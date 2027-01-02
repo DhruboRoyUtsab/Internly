@@ -16,6 +16,7 @@ describe('From posting an internship to an offer (e2e)', () => {
   let premiumId: string;
   let verificationId: string;
   let applicationId: string;
+  let goneId: string;
 
   beforeAll(async () => {
     app = await startApp();
@@ -69,6 +70,47 @@ describe('From posting an internship to an offer (e2e)', () => {
 
     expect((await post(student)).status).toBe(403);
     expect((await post(recruiter, { title: 'x' })).status).toBe(400);
+  });
+
+  it('refuses blank titles, past deadlines and null for required fields', async () => {
+    const wrong = [
+      { title: ' '.repeat(10) },
+      { description: ' '.repeat(30) },
+      { deadline: '2020-01-01T00:00:00.000Z' },
+      { deadline: null },
+      { openings: null },
+      { visibility: null },
+    ];
+    const edit = (body: object) =>
+      app.call('patch', `/internships/${internshipId}`, { token: recruiter.accessToken, body });
+    for (const values of [...wrong, { title: null }, { workMode: null }]) {
+      expect([values, (await post(recruiter, values)).status]).toEqual([values, 400]);
+      expect([values, (await edit(values)).status]).toEqual([values, 400]);
+    }
+    expect((await edit({ status: null })).status).toBe(400);
+    // Optional fields can be emptied.
+    expect((await edit({ stipend: null, location: null })).status).toBe(200);
+  });
+
+  it('takes the internships of a suspended or hidden recruiter off the site', async () => {
+    const gone = await app.createAccount('recruiter');
+    const { id } = (await post(gone, { title: 'Internship of a gone recruiter' })).data;
+    const asAdmin = (method: 'patch' | 'delete', path: string) =>
+      app.call(method, path, { token: admin.accessToken });
+    const visible = async () => {
+      const list = await app.call('get', '/public/internships?search=gone recruiter');
+      const detail = await app.call('get', `/public/internships/${id}`);
+      return [list.meta.total, detail.status];
+    };
+
+    expect(await visible()).toEqual([1, 200]);
+    await asAdmin('patch', `/admin/users/${gone.id}/suspend`);
+    expect(await visible()).toEqual([0, 404]);
+    await asAdmin('patch', `/admin/users/${gone.id}/activate`);
+    expect(await visible()).toEqual([1, 200]);
+    await asAdmin('delete', `/users/soft/${gone.id}`);
+    expect(await visible()).toEqual([0, 404]);
+    goneId = id;
   });
 
   it('shows guests a preview only', async () => {
@@ -145,6 +187,8 @@ describe('From posting an internship to an offer (e2e)', () => {
     expect(sent.data.status).toBe('APPLIED');
     applicationId = sent.data.id;
     expect((await apply(student, internshipId, RESUME)).status).toBe(409);
+    // Verified or not, nobody can apply to a hidden recruiter.
+    expect((await apply(student, goneId)).status).toBe(409);
     // The refused one left no file behind.
     expect(await app.dataSource.query('SELECT count(*)::int AS n FROM resume_files')).toEqual([
       { n: 1 },
@@ -254,7 +298,10 @@ describe('From posting an internship to an offer (e2e)', () => {
 
   it('moves the application step by step, without skipping', async () => {
     expect((await move('OFFERED')).status).toBe(409);
-    for (const status of ['UNDER_REVIEW', 'SHORTLISTED', 'OFFERED']) {
+    // At the same moment, only one of two changes goes through.
+    const both = await Promise.all([move('UNDER_REVIEW'), move('UNDER_REVIEW')]);
+    expect(both.map(({ status }) => status).sort((a, b) => a - b)).toEqual([200, 409]);
+    for (const status of ['SHORTLISTED', 'OFFERED']) {
       expect((await move(status)).data.status).toBe(status);
     }
     expect((await move('REJECTED')).status).toBe(409);
@@ -271,11 +318,11 @@ describe('From posting an internship to an offer (e2e)', () => {
       'SHORTLISTED',
       'OFFERED',
     ]);
-    // Two applications sent and three status changes.
+    // A rejected and an approved document, two applications sent and three status changes.
     const unread = await app.call('get', '/notifications/unread-count', {
       token: student.accessToken,
     });
-    expect(JSON.stringify(unread.data)).toContain('5');
+    expect(unread.data).toEqual({ unreadCount: 7 });
     // Emails are sent after the response, so give them a moment.
     await vi.waitFor(() => {
       expect(app.mails.filter((mail) => mail.html.includes('OFFERED'))).toHaveLength(1);
@@ -287,10 +334,18 @@ describe('From posting an internship to an offer (e2e)', () => {
   });
 
   it('keeps an application readable when its internship or student is gone', async () => {
-    await app.dataSource.query('DELETE FROM internships WHERE id = $1', [premiumId]);
-    const { data } = await app.call('get', '/applications/me', { token: student.accessToken });
+    const token = student.accessToken;
+    await app.call('delete', `/internships/${premiumId}`, { token: recruiter.accessToken });
+    const { data } = await app.call('get', '/applications/me', { token });
     expect(data.total).toBe(2);
     expect(data.items[0].internship).toBeNull();
+
+    const { id } = data.items[0];
+    const news = await app.call('get', '/notifications?limit=1', { token });
+    expect(news.data.items).toMatchObject([{ type: 'INTERNSHIP_REMOVED', relatedEntityId: id }]);
+    const detail = await app.call('get', `/applications/${id}`, { token });
+    expect(detail).toMatchObject({ status: 200, data: { id, internship: null } });
+    expect((await app.call('get', `/applications/${id}/history`, { token })).status).toBe(200);
 
     // Erasing the student erases the resume, and the recruiter's list still works.
     await app.call('delete', `/users/${student.id}`, { token: admin.accessToken });

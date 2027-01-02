@@ -17,13 +17,15 @@ function setUp() {
 }
 
 describe('StripeService', () => {
-  it('accepts unsigned demo webhooks, but never in production', () => {
+  it('accepts unsigned demo webhooks only where development was asked for', () => {
     const demo = new StripeService({ get: () => 'sk_test_demo_mode' } as never);
     expect(demo.constructWebhookEvent('{"id":"evt_1"}', '')).toEqual({ id: 'evt_1' });
 
-    vi.stubEnv('NODE_ENV', 'production');
     try {
-      expect(() => demo.constructWebhookEvent('{"id":"evt_1"}', '')).toThrow('disabled');
+      for (const environment of ['production', '', 'staging']) {
+        vi.stubEnv('NODE_ENV', environment);
+        expect(() => demo.constructWebhookEvent('{"id":"evt_1"}', '')).toThrow('disabled');
+      }
     } finally {
       vi.unstubAllEnvs();
     }
@@ -47,6 +49,15 @@ describe('StripeService', () => {
     expect(await service.findPaymentIntent({})).toBeNull();
     stripe.invoicePayments.list.mockResolvedValue({ data: [] });
     expect(await service.findPaymentIntent({ invoiceId: 'in_1' })).toBeNull();
+  });
+
+  it('treats a subscription that already ended in Stripe as cancelled', async () => {
+    const { service, stripe } = setUp();
+    const cancel = vi.fn().mockRejectedValue({ code: 'resource_missing', message: 'No such' });
+    Object.assign(stripe, { subscriptions: { cancel } });
+    await expect(service.cancelSubscription('sub_1', false)).resolves.toBeUndefined();
+    cancel.mockRejectedValue({ code: 'api_error', message: 'Stripe is down' });
+    await expect(service.cancelSubscription('sub_1', false)).rejects.toThrow('Stripe is down');
   });
 
   it('sends the written reason as metadata, because Stripe accepts only fixed reasons', async () => {

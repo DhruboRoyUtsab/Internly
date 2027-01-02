@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -69,5 +70,8 @@ export class CreateStudentProfileDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)
+  @Matches(/^https?:\/\/\S+$/i, {
+    message: 'portfolioUrl must start with http:// or https://',
+  })
   portfolioUrl?: string;
 }

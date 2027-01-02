@@ -4,7 +4,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThan } from 'typeorm';
+import { In, Repository, MoreThan } from 'typeorm';
 import { Subscription } from './entities/subscription.entity.js';
 import { PremiumPlan } from './entities/premium-plan.entity.js';
 import { Payment } from '../payments/entities/payment.entity.js';
@@ -12,6 +12,15 @@ import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js'
 import { PaymentStatus } from '../common/enums/payment-status.enum.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { StripeService } from '../payments/stripe.service.js';
+
+export interface CurrencyRevenue {
+  currency: string;
+  /** Payments received minus refunds. */
+  total: number;
+  refunded: number;
+  /** What the running subscriptions that will renew bring in each month. */
+  monthlyRecurring: number;
+}
 
 @Injectable()
 export class SubscriptionsService {
@@ -53,22 +62,29 @@ export class SubscriptionsService {
   }
 
   /**
-   * Student cancel subscription (cancels at end of billing cycle)
+   * Student cancel subscription (cancels at end of billing cycle). After a failed payment
+   * there is no paid time left, so it ends at once and the student can subscribe again.
    */
   async cancelStudentSubscription(userId: string): Promise<Subscription> {
     const subscription = await this.subscriptionRepository.findOne({
-      where: { userId, status: SubscriptionStatus.ACTIVE },
+      where: { userId, status: In([SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE]) },
       relations: { plan: true },
+      order: { createdAt: 'DESC' },
     });
 
     if (!subscription) {
       throw new NotFoundException('No active Premium subscription found to cancel.');
     }
 
-    await this.cancelInStripe(subscription, true);
+    const atPeriodEnd = subscription.status === SubscriptionStatus.ACTIVE;
+    await this.cancelInStripe(subscription, atPeriodEnd);
 
-    subscription.cancelAtPeriodEnd = true;
+    subscription.cancelAtPeriodEnd = atPeriodEnd;
     subscription.canceledAt = new Date();
+    if (!atPeriodEnd) {
+      subscription.status = SubscriptionStatus.CANCELED;
+      subscription.endedAt = subscription.canceledAt;
+    }
 
     const saved = await this.subscriptionRepository.save(subscription);
 
@@ -78,7 +94,7 @@ export class SubscriptionsService {
       action: 'SUBSCRIPTION_CANCELED',
       entityName: 'Subscription',
       entityId: subscription.id,
-      newValues: { cancelAtPeriodEnd: true, canceledAt: subscription.canceledAt },
+      newValues: { cancelAtPeriodEnd: atPeriodEnd, canceledAt: subscription.canceledAt },
     });
 
     return saved;
@@ -157,51 +173,73 @@ export class SubscriptionsService {
    * Admin: Platform Billing & Subscription Analytics Overview
    */
   async getAnalyticsOverview(): Promise<{
-    totalRevenue: number;
-    monthlyRecurringRevenue: number;
+    /** Amounts in different currencies cannot be added up, so there is one entry for each. */
+    revenue: CurrencyRevenue[];
     activeSubscribers: number;
     totalSubscribers: number;
     successfulPayments: number;
     failedPayments: number;
-    refundedAmount: number;
   }> {
     const now = new Date();
 
-    const activeSubscribers = await this.subscriptionRepository.count({
+    const active = await this.subscriptionRepository.find({
       where: { status: SubscriptionStatus.ACTIVE, currentPeriodEnd: MoreThan(now) },
+      relations: { plan: true },
     });
 
     const totalSubscribers = await this.subscriptionRepository.count();
 
     // Payments aggregation
     const payments = await this.paymentRepository.find();
-    let totalRevenue = 0;
     let successfulPayments = 0;
     let failedPayments = 0;
-    let refundedAmount = 0;
+    const byCurrency = new Map<string, CurrencyRevenue>();
+    const revenueIn = (code: string): CurrencyRevenue => {
+      const currency = code.toUpperCase();
+      const entry = byCurrency.get(currency) ?? {
+        currency,
+        total: 0,
+        refunded: 0,
+        monthlyRecurring: 0,
+      };
+      byCurrency.set(currency, entry);
+      return entry;
+    };
 
     for (const p of payments) {
       if (p.status === PaymentStatus.SUCCEEDED) {
-        totalRevenue += Number(p.amount);
+        revenueIn(p.currency).total += Number(p.amount);
         successfulPayments += 1;
       } else if (p.status === PaymentStatus.FAILED) {
         failedPayments += 1;
       } else if (p.status === PaymentStatus.REFUNDED || p.status === PaymentStatus.PARTIALLY_REFUNDED) {
-        totalRevenue += Number(p.amount) - Number(p.refundedAmount);
-        refundedAmount += Number(p.refundedAmount);
+        const revenue = revenueIn(p.currency);
+        revenue.total += Number(p.amount) - Number(p.refundedAmount);
+        revenue.refunded += Number(p.refundedAmount);
       }
     }
 
-    const monthlyRecurringRevenue = activeSubscribers * 4.99;
+    for (const { plan, cancelAtPeriodEnd } of active) {
+      // A cancelled one will not be paid again.
+      if (!cancelAtPeriodEnd) {
+        revenueIn(plan.currency).monthlyRecurring += Number(plan.price);
+      }
+    }
 
+    const cents = (amount: number) => Number(amount.toFixed(2));
     return {
-      totalRevenue: Number(totalRevenue.toFixed(2)),
-      monthlyRecurringRevenue: Number(monthlyRecurringRevenue.toFixed(2)),
-      activeSubscribers,
+      revenue: [...byCurrency.values()]
+        .sort((a, b) => a.currency.localeCompare(b.currency))
+        .map(({ currency, total, refunded, monthlyRecurring }) => ({
+          currency,
+          total: cents(total),
+          refunded: cents(refunded),
+          monthlyRecurring: cents(monthlyRecurring),
+        })),
+      activeSubscribers: active.length,
       totalSubscribers,
       successfulPayments,
       failedPayments,
-      refundedAmount: Number(refundedAmount.toFixed(2)),
     };
   }
 }
