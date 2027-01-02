@@ -13,6 +13,7 @@ import { StudentProfileModule } from './student-profile/student-profile.module.j
 import { StudentVerificationModule } from './student-verification/student-verification.module.js';
 import { AdminUsersModule } from './admin-users/admin-users.module.js';
 import { AdminDashboardModule } from './admin-dashboard/admin-dashboard.module.js';
+import { RecruiterDashboardModule } from './recruiter-dashboard/recruiter-dashboard.module.js';
 
 // Member 2 Modules
 import { RecruitersModule } from './recruiters/recruiters.module.js';
@@ -50,6 +51,7 @@ import { RequestLoggerMiddleware } from './common/middleware/request-logger.midd
     StudentVerificationModule,
     AdminUsersModule,
     AdminDashboardModule,
+    RecruiterDashboardModule,
 
     // Member 2
     RecruitersModule,
