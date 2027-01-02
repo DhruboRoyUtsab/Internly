@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PaymentsService } from './payments.service.js';
 import { PaymentStatus } from '../common/enums/payment-status.enum.js';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js';
 
 describe('PaymentsService', () => {
   let service: PaymentsService;
@@ -14,11 +15,12 @@ describe('PaymentsService', () => {
   let mockAuditLogsService: any;
   let mockDataSource: any;
   let mockQueryRunner: any;
+  let mockSubscriptionsService: any;
 
   beforeEach(() => {
     mockPaymentRepo = {
       findOne: vi.fn(),
-      find: vi.fn(),
+      find: vi.fn().mockResolvedValue([]),
       save: vi.fn((entity) => Promise.resolve({ id: 'payment-1', ...entity })),
       createQueryBuilder: vi.fn(() => ({
         leftJoinAndSelect: vi.fn().mockReturnThis(),
@@ -65,7 +67,10 @@ describe('PaymentsService', () => {
         amount: 4.99,
         status: 'succeeded',
       }),
+      findPaymentIntent: vi.fn().mockResolvedValue(null),
     };
+
+    mockSubscriptionsService = { cancelAdmin: vi.fn().mockResolvedValue({}) };
 
     mockAuditLogsService = {
       log: vi.fn().mockResolvedValue({ id: 'audit-1' }),
@@ -97,7 +102,69 @@ describe('PaymentsService', () => {
       mockStripeService,
       mockAuditLogsService,
       mockDataSource,
+      mockSubscriptionsService,
     );
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  describe('createCheckoutSession', () => {
+    it('sends the student back to the website in FRONTEND_URL by default', async () => {
+      vi.stubEnv('FRONTEND_URL', 'https://internly.test/, http://localhost:3001');
+      mockUserRepo.findOne.mockResolvedValue({
+        id: 'u1',
+        email: 's@internly.test',
+        emailVerified: true,
+      });
+      mockPlanRepo.findOne.mockResolvedValue({ id: 'plan-1', name: 'Premium', price: 4.99, currency: 'USD' });
+
+      await service.createCheckoutSession('u1', { planId: 'plan-1' });
+
+      expect(mockStripeService.createCheckoutSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          successUrl: 'https://internly.test/payment/success',
+          cancelUrl: 'https://internly.test/payment/cancel',
+        }),
+      );
+    });
+
+    it('refuses checkout when the student already has a running subscription', async () => {
+      mockUserRepo.findOne.mockResolvedValue({
+        id: 'u1',
+        email: 's@internly.test',
+        emailVerified: true,
+      });
+      mockPlanRepo.findOne.mockResolvedValue({ id: 'plan-1', name: 'Premium', price: 4.99, currency: 'USD' });
+      mockSubscriptionRepo.findOne.mockResolvedValue({
+        id: 'sub-1',
+        userId: 'u1',
+        status: SubscriptionStatus.ACTIVE,
+        currentPeriodEnd: new Date(Date.now() + 86_400_000),
+      });
+
+      await expect(service.createCheckoutSession('u1', { planId: 'plan-1' })).rejects.toThrow(
+        ConflictException,
+      );
+      expect(mockStripeService.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it('allows checkout when an older subscription has ended or expired', async () => {
+      mockUserRepo.findOne.mockResolvedValue({
+        id: 'u1',
+        email: 's@internly.test',
+        emailVerified: true,
+      });
+      mockPlanRepo.findOne.mockResolvedValue({ id: 'plan-1', name: 'Premium', price: 4.99, currency: 'USD' });
+      mockSubscriptionRepo.findOne.mockResolvedValue({
+        id: 'sub-1',
+        userId: 'u1',
+        status: SubscriptionStatus.ACTIVE,
+        currentPeriodEnd: new Date(Date.now() - 86_400_000),
+      });
+
+      await service.createCheckoutSession('u1', { planId: 'plan-1' });
+      expect(mockStripeService.createCheckoutSession).toHaveBeenCalled();
+    });
   });
 
   describe('processDemoPayment (1-Click Demo Pay)', () => {
@@ -233,6 +300,37 @@ describe('PaymentsService', () => {
       expect(mockQueryRunner.commitTransaction).toHaveBeenCalled();
       expect(mockQueryRunner.release).toHaveBeenCalled();
     });
+
+    it('keeps the invoice of the first payment, and clears the end date of an old subscription', async () => {
+      mockStripeService.constructWebhookEvent.mockReturnValue({
+        id: 'evt_first',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_1',
+            subscription: 'sub_2',
+            customer: 'cus_1',
+            // Stripe sends null here in subscription mode.
+            payment_intent: null,
+            invoice: 'in_first',
+            metadata: { userId: 'u1', planId: 'plan-1' },
+          },
+        },
+      });
+      mockStripeEventRepo.findOne.mockResolvedValue(null);
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce({ id: 'plan-1', price: 4.99, currency: 'USD' })
+        .mockResolvedValueOnce({ id: 'sub-1', status: 'CANCELED', endedAt: new Date() });
+
+      await service.handleWebhook('raw', 'sig');
+
+      expect(mockQueryRunner.manager.save).toHaveBeenCalledWith(
+        expect.objectContaining({ stripeCheckoutSessionId: 'cs_1', stripeInvoiceId: 'in_first' }),
+      );
+      expect(mockQueryRunner.manager.save).toHaveBeenCalledWith(
+        expect.objectContaining({ stripeSubscriptionId: 'sub_2', endedAt: null }),
+      );
+    });
   });
 
   describe('refundPayment (Admin Refund with Transaction)', () => {
@@ -281,6 +379,12 @@ describe('PaymentsService', () => {
 
       const result = await service.refundPayment('pay-123', {}, 'admin-1');
       expect(result.refundedAmount).toBe(4.99);
+      expect(mockAuditLogsService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          oldValues: { status: PaymentStatus.PARTIALLY_REFUNDED, refundedAmount: 3 },
+          newValues: expect.objectContaining({ refundedAmount: 4.99 }),
+        }),
+      );
       expect(result.status).toBe(PaymentStatus.REFUNDED);
     });
 
@@ -308,6 +412,95 @@ describe('PaymentsService', () => {
       await expect(
         service.refundPayment('pay-123', {}, 'admin-1'),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    const firstPayment = (values: object = {}) => ({
+      id: 'pay-1',
+      amount: 4.99,
+      refundedAmount: 0,
+      status: PaymentStatus.SUCCEEDED,
+      stripePaymentIntentId: null,
+      stripeInvoiceId: null,
+      stripeCheckoutSessionId: 'cs_1',
+      subscriptionId: 'sub-1',
+      subscription: { id: 'sub-1', status: 'ACTIVE' },
+      createdAt: new Date('2027-01-01'),
+      ...values,
+    });
+
+    it('looks up the Stripe payment when only the checkout session is known', async () => {
+      mockStripeService.isDemoMode = false;
+      mockPaymentRepo.findOne.mockResolvedValue(firstPayment());
+      mockStripeService.findPaymentIntent.mockResolvedValue('pi_found');
+
+      const result = await service.refundPayment('pay-1', {}, 'admin-1');
+
+      expect(mockStripeService.findPaymentIntent).toHaveBeenCalledWith({
+        invoiceId: null,
+        checkoutSessionId: 'cs_1',
+      });
+      expect(mockStripeService.processRefund).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentIntentId: 'pi_found', amount: 4.99 }),
+      );
+      expect(result.stripePaymentIntentId).toBe('pi_found');
+    });
+
+    it('does not mark a payment as refunded when Stripe has no payment for it', async () => {
+      mockStripeService.isDemoMode = false;
+      mockPaymentRepo.findOne.mockResolvedValue(firstPayment());
+
+      await expect(service.refundPayment('pay-1', {}, 'admin-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockPaymentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('ends Premium on a full refund, after the refund is saved', async () => {
+      mockPaymentRepo.findOne.mockResolvedValue(firstPayment());
+
+      await service.refundPayment('pay-1', {}, 'admin-1', 'admin@internly.test');
+
+      expect(mockSubscriptionsService.cancelAdmin).toHaveBeenCalledWith(
+        'sub-1',
+        'admin-1',
+        'admin@internly.test',
+      );
+      expect(mockPaymentRepo.save.mock.invocationCallOrder[0]).toBeLessThan(
+        mockSubscriptionsService.cancelAdmin.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('keeps Premium on a partial refund', async () => {
+      mockPaymentRepo.findOne.mockResolvedValue(firstPayment());
+      await service.refundPayment('pay-1', { amount: 1 }, 'admin-1');
+      expect(mockSubscriptionsService.cancelAdmin).not.toHaveBeenCalled();
+    });
+
+    it('keeps Premium when a later payment covers the current period', async () => {
+      mockPaymentRepo.findOne.mockResolvedValue(firstPayment());
+      mockPaymentRepo.find.mockResolvedValue([
+        firstPayment({ id: 'pay-2', createdAt: new Date('2027-02-01') }),
+      ]);
+      await service.refundPayment('pay-1', {}, 'admin-1');
+      expect(mockSubscriptionsService.cancelAdmin).not.toHaveBeenCalled();
+    });
+
+    it('leaves a subscription that already ended alone', async () => {
+      mockPaymentRepo.findOne.mockResolvedValue(
+        firstPayment({ subscription: { id: 'sub-1', status: 'CANCELED' } }),
+      );
+      await service.refundPayment('pay-1', {}, 'admin-1');
+      expect(mockSubscriptionsService.cancelAdmin).not.toHaveBeenCalled();
+    });
+
+    it('says that the money went back when only the cancellation fails', async () => {
+      mockPaymentRepo.findOne.mockResolvedValue(firstPayment());
+      mockSubscriptionsService.cancelAdmin.mockRejectedValue(new Error('Stripe is down'));
+
+      await expect(service.refundPayment('pay-1', {}, 'admin-1')).rejects.toThrow(
+        /refunded.*Subscriptions/,
+      );
+      expect(mockPaymentRepo.save).toHaveBeenCalled();
     });
   });
 });
