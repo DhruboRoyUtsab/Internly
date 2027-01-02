@@ -8,6 +8,7 @@ describe('PlansService', () => {
 
   beforeEach(() => {
     mockPlanRepo = {
+      exists: vi.fn(),
       findOne: vi.fn(),
       find: vi.fn(),
       create: vi.fn((dto) => dto),
@@ -16,8 +17,8 @@ describe('PlansService', () => {
     service = new PlansService(mockPlanRepo);
   });
 
-  it('should seed default $4.99/mo plan if not found on startup', async () => {
-    mockPlanRepo.findOne.mockResolvedValue(null);
+  it('should seed default $4.99/mo plan if there are no plans on startup', async () => {
+    mockPlanRepo.exists.mockResolvedValue(false);
 
     await service.onModuleInit();
 
@@ -32,8 +33,9 @@ describe('PlansService', () => {
     expect(mockPlanRepo.save).toHaveBeenCalled();
   });
 
-  it('should not seed if default plan already exists', async () => {
-    mockPlanRepo.findOne.mockResolvedValue({ id: 'plan-existing', name: 'Premium Student Plan' });
+  it('does not add the default plan again after an admin renamed it', async () => {
+    mockPlanRepo.exists.mockResolvedValue(true);
+    mockPlanRepo.findOne.mockResolvedValue(null);
 
     await service.onModuleInit();
 

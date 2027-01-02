@@ -3,10 +3,15 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   FindOptionsWhere,
   ILike,
+  In,
+  IsNull,
   MoreThanOrEqual,
+  Not,
   Repository,
 } from 'typeorm';
 import { Internship } from './entities/internship.entity.js';
+import { InternshipListQueryDto } from './dtos/internship-list-query.dto.js';
+import { Application } from '../applications/entities/application.entity.js';
 import { CreateInternshipDto } from './dtos/create.internship.dto.js';
 import { UpdateInternshipDto } from './dtos/update.internship.dto.js';
 import { PublicInternshipQueryDto } from './dtos/public-internship-query.dto.js';
@@ -37,6 +42,8 @@ export class InternshipsService {
     private readonly repo: Repository<Internship>,
     private readonly recruitersService: RecruitersService,
     private readonly entitlementService: PremiumEntitlementService,
+    @InjectRepository(Application)
+    private readonly applications: Repository<Application>,
   ) {}
 
   /**
@@ -127,18 +134,98 @@ export class InternshipsService {
     };
   }
 
-  async getInternships(): Promise<Internship[]> {
-    return await this.repo.find({
-      order: { createdAt: 'DESC' },
+  /**
+   * One page of internships with the number of applicants on each: those of one
+   * recruiter, or everyone's when `recruiterUserId` is left out (admin). The summary
+   * counts the whole scope, whatever the filters are.
+   */
+  async listInternships(query: InternshipListQueryDto, recruiterUserId?: string) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const scope: FindOptionsWhere<Internship> = recruiterUserId
+      ? { recruiter: { userId: recruiterUserId } }
+      : {};
+
+    const base: FindOptionsWhere<Internship> = {
+      ...scope,
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.workMode ? { workMode: query.workMode } : {}),
+      ...(query.visibility ? { visibility: query.visibility } : {}),
+    };
+    const search = query.search?.trim();
+    const where: FindOptionsWhere<Internship>[] = search
+      ? (['title', 'companyName'] as const).map((field) => ({
+          ...base,
+          [field]: ILike(`%${escapeLike(search)}%`),
+        }))
+      : [base];
+
+    const [items, total] = await this.repo.findAndCount({
+      where,
+      order:
+        query.sortBy === InternshipSortBy.DEADLINE
+          ? { deadline: 'ASC', createdAt: 'DESC' }
+          : { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
     });
+
+    const [counts, all, open, applicants] = await Promise.all([
+      this.countApplicants(items.map((item) => item.id)),
+      this.repo.count({ where: scope }),
+      this.repo.count({
+        where: {
+          ...scope,
+          status: InternshipStatus.ACTIVE,
+          deadline: MoreThanOrEqual(new Date()),
+        },
+      }),
+      // Applications to deleted internships are not counted.
+      this.applications.count({
+        where: { internship: recruiterUserId ? scope : { id: Not(IsNull()) } },
+      }),
+    ]);
+
+    return {
+      data: items.map((item) => ({
+        ...item,
+        applicantCount: counts.get(item.id) ?? 0,
+      })),
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+      summary: { all, open, closed: all - open, applicants },
+    };
   }
 
-  async getInternship(id: string): Promise<Internship> {
-    const internship = await this.repo.findOne({ where: { id } });
+  private async countApplicants(ids: string[]): Promise<Map<string, number>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.applications.find({
+      where: { internshipId: In(ids) },
+      select: { id: true, internshipId: true },
+    });
+    const counts = new Map<string, number>();
+    for (const { internshipId } of rows) {
+      counts.set(internshipId, (counts.get(internshipId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  /** For editing: recruiters may only open their own. */
+  async getInternship(user: AuthenticatedUser, id: string): Promise<Internship> {
+    const internship = await this.repo.findOne({
+      where: { id },
+      relations: { recruiter: true },
+    });
     if (!internship) {
       throw new NotFoundException('Internship not found');
     }
-    return internship;
+    if (user.role !== UserRole.ADMIN && internship.recruiter.userId !== user.id) {
+      throw new ForbiddenException('You can only view your own internships here');
+    }
+    const { recruiter: _recruiter, ...rest } = internship;
+    return rest as Internship;
   }
 
   async createInternship(userId: string, dto: CreateInternshipDto): Promise<Internship> {
