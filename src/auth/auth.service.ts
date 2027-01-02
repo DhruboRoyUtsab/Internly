@@ -45,6 +45,8 @@ const RESET_TOKEN_EXPIRES_MS = 60 * 60 * 1000;
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  /** Compared with when an email has no account. Nobody knows its password. */
+  private readonly unknownUserHash = bcrypt.hash(randomToken(), 12);
 
   constructor(
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
@@ -158,12 +160,12 @@ export class AuthService {
         passwordHash: true,
       },
     });
-    if (!user) {
-      throw new UnauthorizedException('Invalid Email or Password');
-    }
-
-    const matchPass = await bcrypt.compare(log.password, user.passwordHash);
-    if (!matchPass) {
+    // Always compared, because a faster answer would reveal that an email has no account.
+    const matchPass = await bcrypt.compare(
+      log.password,
+      user?.passwordHash ?? (await this.unknownUserHash),
+    );
+    if (!user || !matchPass) {
       throw new UnauthorizedException('Invalid Email or Password');
     }
     if (user.status === SUSPENDED_STATUS) {
@@ -295,12 +297,9 @@ export class AuthService {
       email: dto.email.toLowerCase(),
     });
 
-    if (!user) {
+    // One answer for all, so the response never reveals which emails exist.
+    if (!user || user.emailVerified) {
       return 'If that email exists, a verification token has been sent';
-    }
-
-    if (user.emailVerified) {
-      return 'This account is already verified';
     }
 
     const token = randomToken();

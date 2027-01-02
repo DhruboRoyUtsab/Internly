@@ -35,7 +35,7 @@ cp .env.example .env   # then edit the values
 |---|---|
 | `PORT` | HTTP port (default `3000`) |
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection. Create the database first. |
-| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing secrets. Use long random values. |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing secrets: two different values, each from `openssl rand -hex 32`. In production and Docker the app does not start with short or equal ones. |
 | `JWT_ACCESS_EXPIRES`, `JWT_REFRESH_EXPIRES` | Token lifetimes (e.g. `15m`, `7d`) |
 | `FRONTEND_URL` | Browser origins allowed by CORS, separated by commas (default `http://localhost:3001`). Links in emails use the first one. |
 | `TRUST_PROXY` | Proxies whose `X-Forwarded-For` header is believed (default `loopback`). Rate limits need it to see the real client address. |
@@ -114,6 +114,7 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
   - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
+  - In demo mode, `POST /webhooks/stripe` accepts unsigned events for local tries, and refuses all of them in production and Docker.
   - A full refund (`POST /admin/payments/:id/refund`) ends Premium at once, also in Stripe. A partial refund does not, and neither does refunding an older month when a later payment covers the current period.
 
 ## API overview

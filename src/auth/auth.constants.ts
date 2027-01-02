@@ -1,7 +1,8 @@
-export const ACCESS_TOKEN_SECRET =
-  process.env.JWT_ACCESS_SECRET ?? 'dev-access-secret';
-export const REFRESH_TOKEN_SECRET =
-  process.env.JWT_REFRESH_SECRET ?? 'dev-refresh-secret';
+import { jwtSecrets } from './jwt-secrets.js';
+
+const secrets = jwtSecrets(process.env);
+export const ACCESS_TOKEN_SECRET = secrets.access;
+export const REFRESH_TOKEN_SECRET = secrets.refresh;
 
 export const ACCESS_TOKEN_EXPIRES =
   (process.env.JWT_ACCESS_EXPIRES as any) ?? '15m';

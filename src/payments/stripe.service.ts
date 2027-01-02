@@ -90,7 +90,11 @@ export class StripeService {
       this.configService.get<string>('STRIPE_WEBHOOK_SECRET') ?? 'whsec_placeholder';
 
     if (this.isMock || !this.stripe) {
-      // Demo mode only: there is no real Stripe account, so accept unsigned JSON.
+      // Demo mode has no real Stripe account, so unsigned JSON is accepted for local tries.
+      // Not in production: anyone could then give or end Premium for any user.
+      if (process.env.NODE_ENV === 'production') {
+        throw new BadRequestException('Webhooks are disabled in demo mode.');
+      }
       try {
         const json = typeof payload === 'string' ? JSON.parse(payload) : JSON.parse(payload.toString('utf-8'));
         return json as Stripe.Event;

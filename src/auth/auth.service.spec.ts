@@ -67,6 +67,16 @@ describe('AuthService', () => {
       expect(userRepo.findOne.mock.calls[0][0].select.status).toBe(true);
     });
 
+    it('checks a password even when the email has no account, so both take as long', async () => {
+      userRepo.findOne.mockResolvedValue(null);
+      const compare = vi.spyOn(bcrypt, 'compare');
+      await expect(service.login({ email: 'a@x.test', password: 'x' })).rejects.toThrow(
+        'Invalid Email or Password',
+      );
+      expect(compare).toHaveBeenCalledExactlyOnceWith('x', expect.stringMatching(/^\$2b\$12\$/));
+      compare.mockRestore();
+    });
+
     it('opens a session and puts its id in both tokens', async () => {
       userRepo.findOne.mockResolvedValue({
         id: 'u1',
