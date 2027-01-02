@@ -24,7 +24,7 @@ export class PlansService implements OnModuleInit {
       const defaultPlan = this.planRepository.create({
         name: 'Premium Student Plan',
         description:
-          'Unlock premium internship recommendations, application insights, and direct recruiter access.',
+          'See full internship details and get recommendations that match your skills.',
         price: 4.99,
         currency: 'USD',
         billingCycle: 'MONTHLY',

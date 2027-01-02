@@ -71,7 +71,11 @@ describe('Recommendations and insights (e2e)', () => {
     await apply(student, applied);
     await post({ skills: 'Figma' });
     await post({ skills: null });
-    await post({ skills: 'SQL', deadline: '2020-01-01T00:00:00.000Z' });
+    const late = await post({ skills: 'SQL' });
+    await app.dataSource.query('UPDATE internships SET deadline = $1 WHERE id = $2', [
+      '2020-01-01',
+      late,
+    ]);
     const closed = await post({ skills: 'SQL' });
     await app.call('patch', `/internships/${closed}`, {
       token: recruiter.accessToken,

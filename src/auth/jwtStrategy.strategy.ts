@@ -16,6 +16,8 @@ export type JwtPayload = {
   email: string;
   /** Session id. Missing in tokens issued before sessions existed. */
   sid?: string;
+  /** Id of this refresh token, which works once. Not in access tokens. */
+  jti?: string;
 };
 
 /** What a request looks like after JwtAuthGuard. */

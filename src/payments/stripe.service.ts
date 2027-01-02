@@ -91,8 +91,9 @@ export class StripeService {
 
     if (this.isMock || !this.stripe) {
       // Demo mode has no real Stripe account, so unsigned JSON is accepted for local tries.
-      // Not in production: anyone could then give or end Premium for any user.
-      if (process.env.NODE_ENV === 'production') {
+      // Only where NODE_ENV says so: on a server that misses its Stripe key, anyone could
+      // give or end Premium for any user.
+      if (!['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
         throw new BadRequestException('Webhooks are disabled in demo mode.');
       }
       try {
@@ -197,6 +198,8 @@ export class StripeService {
         await this.stripe.subscriptions.cancel(stripeSubscriptionId);
       }
     } catch (err: any) {
+      // Already ended in Stripe, so there is nothing left to cancel.
+      if (err.code === 'resource_missing') return;
       this.logger.error(`Stripe subscription cancel error: ${err.message}`);
       throw new BadRequestException(`Stripe error: ${err.message}`);
     }

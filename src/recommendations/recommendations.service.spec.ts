@@ -28,7 +28,7 @@ function setUp(data: {
   const query: Record<string, unknown> = {
     getMany: async () => data.open ?? [],
   };
-  for (const method of ['where', 'andWhere', 'setParameter'])
+  for (const method of ['innerJoin', 'where', 'andWhere', 'setParameter'])
     query[method] = () => query;
   const createQueryBuilder = vi.fn(() => query);
   const log = vi.fn(async (_entry: object) => undefined);
@@ -76,12 +76,8 @@ describe('RecommendationsService', () => {
             'You have 1 of the 2 skills this internship lists: SQL. Not in your profile: Docker.',
         },
       ]);
-      expect(log).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'VIEW_PREMIUM_RECOMMENDATIONS',
-          newValues: { count: 2 },
-        }),
-      );
+      // Opening the page is not an admin matter.
+      expect(log).not.toHaveBeenCalled();
     });
 
     it('breaks ties by number of skills, then interest, then deadline', async () => {

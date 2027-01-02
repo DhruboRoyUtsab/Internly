@@ -23,6 +23,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { ApplicationInsightsService } from './application-insights.service.js';
 import { ApplicationsService } from './applications.service.js';
 import { CreateApplicationDto } from './dto/create-application.dto.js';
 import { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
@@ -45,7 +46,10 @@ import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user
 @UseGuards(JwtAuthGuard)
 @Controller()
 export class ApplicationsController {
-  constructor(private readonly applicationsService: ApplicationsService) {}
+  constructor(
+    private readonly applicationsService: ApplicationsService,
+    private readonly insights: ApplicationInsightsService,
+  ) {}
 
   @ApiOperation({
     summary: 'Apply to an internship (transaction)',
@@ -69,6 +73,8 @@ export class ApplicationsController {
       defParamCharset: 'utf8',
     }),
   )
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.STUDENT)
   @Post('internships/:internshipId/applications')
   submit(
     @CurrentUser() user: AuthenticatedUser,
@@ -91,6 +97,22 @@ export class ApplicationsController {
     @Query() query: ApplicationQueryDto,
   ) {
     return this.applicationsService.findStudentApplications(user, query);
+  }
+
+  @ApiOperation({ summary: 'How far my applications got' })
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.STUDENT)
+  @Get('applications/me/progress')
+  getMyProgress(@CurrentUser() user: AuthenticatedUser) {
+    return this.insights.progress(user.id);
+  }
+
+  @ApiOperation({
+    summary: 'How often and how fast the recruiter of an internship replies',
+  })
+  @Get('internships/:internshipId/reply-stats')
+  getReplyStats(@Param('internshipId', ParseUUIDPipe) internshipId: string) {
+    return this.insights.replyStats(internshipId);
   }
 
   @ApiOperation({ summary: 'Application detail' })
@@ -146,7 +168,11 @@ export class ApplicationsController {
     );
   }
 
-  @ApiOperation({ summary: 'Change application status' })
+  @ApiOperation({
+    summary: 'Change application status',
+    description:
+      'A rejection needs a `reason`. The reason OTHER also needs a `note`.',
+  })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.RECRUITER)
   @Patch('applications/:id/status')

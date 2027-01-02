@@ -9,7 +9,7 @@ describe('PremiumEntitlementService', () => {
 
   beforeEach(() => {
     mockRepository = {
-      findOne: vi.fn(),
+      find: vi.fn().mockResolvedValue([]),
     };
     service = new PremiumEntitlementService(mockRepository);
   });
@@ -23,26 +23,26 @@ describe('PremiumEntitlementService', () => {
     const futureDate = new Date();
     futureDate.setDate(futureDate.getDate() + 15);
 
-    mockRepository.findOne.mockResolvedValue({
+    mockRepository.find.mockResolvedValue([{
       id: 'sub-1',
       userId: 'user-123',
       status: SubscriptionStatus.ACTIVE,
       currentPeriodEnd: futureDate,
-    });
+    }]);
 
     const result = await service.isStudentPremium('user-123');
     expect(result).toBe(true);
   });
 
   it('should return false when student has no subscription', async () => {
-    mockRepository.findOne.mockResolvedValue(null);
+    mockRepository.find.mockResolvedValue([]);
 
     const result = await service.isStudentPremium('user-456');
     expect(result).toBe(false);
   });
 
   it('should throw ForbiddenException in assertPremium when student is not premium', async () => {
-    mockRepository.findOne.mockResolvedValue(null);
+    mockRepository.find.mockResolvedValue([]);
 
     await expect(service.assertPremium('user-999')).rejects.toThrow(ForbiddenException);
   });

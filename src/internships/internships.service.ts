@@ -1,4 +1,9 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   FindOptionsWhere,
@@ -11,7 +16,10 @@ import {
 } from 'typeorm';
 import { Internship } from './entities/internship.entity.js';
 import { InternshipListQueryDto } from './dtos/internship-list-query.dto.js';
+import { AlertPreferencesService } from '../alert-preferences/alert-preferences.service.js';
 import { Application } from '../applications/entities/application.entity.js';
+import { Notification } from '../notifications/entities/notification.entity.js';
+import { RECRUITER_ACTIVE } from './recruiter-active.js';
 import { CreateInternshipDto } from './dtos/create.internship.dto.js';
 import { UpdateInternshipDto } from './dtos/update.internship.dto.js';
 import { PublicInternshipQueryDto } from './dtos/public-internship-query.dto.js';
@@ -35,6 +43,21 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+const dayInDhaka = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' });
+
+/** A new deadline has to be still to come. An old posting may keep the day it has. */
+function readDeadline(value: string, saved?: Date): Date {
+  const deadline = new Date(value);
+  if (Number.isNaN(deadline.getTime())) {
+    throw new BadRequestException('deadline must be a valid ISO date string');
+  }
+  const kept = saved && dayInDhaka.format(saved) === dayInDhaka.format(deadline);
+  if (deadline.getTime() <= Date.now() && !kept) {
+    throw new BadRequestException('deadline must be in the future');
+  }
+  return deadline;
+}
+
 @Injectable()
 export class InternshipsService {
   constructor(
@@ -44,6 +67,7 @@ export class InternshipsService {
     private readonly entitlementService: PremiumEntitlementService,
     @InjectRepository(Application)
     private readonly applications: Repository<Application>,
+    private readonly alertPreferences: AlertPreferencesService,
   ) {}
 
   /**
@@ -79,6 +103,7 @@ export class InternshipsService {
     const limit = query.limit ?? 10;
 
     const base: FindOptionsWhere<Internship> = {
+      ...RECRUITER_ACTIVE,
       status: InternshipStatus.ACTIVE,
       deadline: MoreThanOrEqual(new Date()),
       ...(query.workMode ? { workMode: query.workMode } : {}),
@@ -122,7 +147,7 @@ export class InternshipsService {
   ): Promise<{ access: PublicInternshipAccess; internship: PublicInternshipView }> {
     const access = await this.resolvePublicAccess(viewer);
     const internship = await this.repo.findOne({
-      where: { id, status: InternshipStatus.ACTIVE },
+      where: { ...RECRUITER_ACTIVE, id, status: InternshipStatus.ACTIVE },
       relations: access.hasFullAccess ? { recruiter: { user: true } } : {},
     });
     if (!internship) {
@@ -236,7 +261,7 @@ export class InternshipsService {
 
     const internship = this.repo.create({
       ...dto,
-      deadline: new Date(dto.deadline),
+      deadline: readDeadline(dto.deadline),
       recruiter: recruiterProfile,
     });
     return await this.repo.save(internship);
@@ -267,7 +292,7 @@ export class InternshipsService {
       Object.entries(rest).filter(([, value]) => value !== undefined),
     );
     if (deadline !== undefined) {
-      changes.deadline = new Date(deadline);
+      changes.deadline = readDeadline(deadline, internship.deadline);
     }
 
     // An empty PATCH body would make TypeORM throw UpdateValuesMissingError (500).
@@ -277,7 +302,6 @@ export class InternshipsService {
 
     return await this.repo.findOne({ where: { id } });
   }
-
 
   async deleteInternship(user: AuthenticatedUser, id: string): Promise<void> {
     const internship = await this.repo.findOne({
@@ -295,6 +319,36 @@ export class InternshipsService {
       throw new ForbiddenException('You can only delete your own internships');
     }
 
-    await this.repo.delete({ id });
+    const notifications = await this.removalNotices(internship);
+    await this.repo.manager.transaction(async (manager) => {
+      await manager.delete(Internship, { id });
+      if (notifications.length > 0) await manager.insert(Notification, notifications);
+    });
+  }
+
+  /** Tells the applicants in the app, unless they switched application updates off. */
+  private async removalNotices({ id, title, companyName }: Internship) {
+    const applications = await this.applications.find({
+      where: { internshipId: id },
+      relations: { studentProfile: true },
+      select: { id: true, studentProfileId: true, studentProfile: { id: true, userId: true } },
+    });
+    const channels = await this.alertPreferences.channelsFor(
+      applications.map(({ studentProfileId }) => studentProfileId),
+      'applicationUpdates',
+    );
+    return applications.flatMap((application) =>
+      application.studentProfile && channels.get(application.studentProfileId)?.inApp
+        ? [
+            {
+              recipientUserId: application.studentProfile.userId,
+              type: 'INTERNSHIP_REMOVED',
+              title: 'Internship removed',
+              message: `"${title}" at ${companyName} was removed. You can still open your application.`,
+              relatedEntityId: application.id,
+            },
+          ]
+        : [],
+    );
   }
 }

@@ -105,7 +105,14 @@ describe('Admin (e2e)', () => {
     await asAdmin('delete', `/users/soft/${hidden.id}`);
     await asAdmin('delete', `/users/${erased.id}`);
     // Already gone: nothing more to do and nothing more to log.
-    expect((await asAdmin('delete', `/users/${erased.id}`)).status).toBe(200);
+    expect((await asAdmin('delete', `/users/${erased.id}`)).status).toBe(404);
+    expect((await asAdmin('delete', `/users/soft/${hidden.id}`)).status).toBe(404);
+
+    // A hidden account keeps its email.
+    const again = await app.call('post', '/auth/register/student', {
+      body: { fullName: 'Again', email: hidden.email, password: 'Str0ngPass1' },
+    });
+    expect(again).toMatchObject({ status: 409, message: 'Email already Exists!' });
 
     for (const { accessToken, email } of [hidden, erased]) {
       expect((await app.call('get', '/users/me', { token: accessToken })).status).toBe(401);
@@ -129,5 +136,14 @@ describe('Admin (e2e)', () => {
     await asAdmin('delete', `/student-profile/soft/${profile.id}`);
     expect((await app.call('get', '/student-profile/me', { token })).status).toBe(404);
     expect(await logged(profile.id)).toEqual(['STUDENT_PROFILE_HIDDEN']);
+    for (const path of ['student-profile', 'student-profile/soft', 'student-verification']) {
+      expect((await asAdmin('delete', `/${path}/${student.id}`)).status).toBe(404);
+    }
+
+    // The student can start over, without the old details.
+    const made = await app.call('post', '/student-profile', { token, body: { department: 'CSE' } });
+    expect(made.status).toBe(201);
+    expect(made.data).toMatchObject({ id: profile.id, department: 'CSE', deleteAt: null });
+    expect((await app.call('get', '/student-profile/me', { token })).status).toBe(200);
   });
 });

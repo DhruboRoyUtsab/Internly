@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Notification } from '../notifications/entities/notification.entity.js';
+import { Internship } from './entities/internship.entity.js';
 import { InternshipsService } from './internships.service.js';
 import {
   InternshipSortBy,
@@ -46,7 +48,13 @@ describe('InternshipsService (public endpoints)', () => {
       findOne: vi.fn().mockResolvedValue(internship()),
     };
     entitlement = { isStudentPremium: vi.fn().mockResolvedValue(false) };
-    service = new InternshipsService(repo as any, {} as any, entitlement as any, {} as any);
+    service = new InternshipsService(
+      repo as any,
+      {} as any,
+      entitlement as any,
+      {} as any,
+      {} as any,
+    );
   });
 
   it('gives guests a locked preview without premium-only fields', async () => {
@@ -156,7 +164,7 @@ describe('InternshipsService (recruiter and admin lists)', () => {
       ]),
       count: vi.fn().mockResolvedValue(7),
     };
-    service = new InternshipsService(repo, {} as any, {} as any, applications);
+    service = new InternshipsService(repo, {} as any, {} as any, applications, {} as any);
   });
 
   it('limits a recruiter to their own posts, with counts and a summary', async () => {
@@ -200,23 +208,28 @@ describe('InternshipsService (create, update and delete)', () => {
     companyName: 'Acme',
     description: 'Build and maintain NestJS services.',
     workMode: WorkMode.HYBRID,
-    deadline: '2027-01-20T23:59:59+06:00',
+    deadline: '2099-01-20T23:59:59+06:00',
   };
   let repo: any;
   let recruiters: any;
+  let manager: any;
+  let applications: any;
+  let preferences: any;
   let service: InternshipsService;
 
   beforeEach(() => {
+    manager = { delete: vi.fn(), insert: vi.fn() };
+    applications = { find: vi.fn().mockResolvedValue([]) };
+    preferences = { channelsFor: vi.fn().mockResolvedValue(new Map()) };
     repo = {
+      manager: { transaction: vi.fn((work) => work(manager)) },
       create: vi.fn((value) => value),
       save: vi.fn(async (value) => value),
       findOne: vi.fn().mockResolvedValue({ id: 'i-1', recruiter: { userId: owner.id } }),
       update: vi.fn(),
-      delete: vi.fn(),
-      remove: vi.fn(),
     };
     recruiters = { getRecruiterProfile: vi.fn().mockResolvedValue({ id: 'profile-1' }) };
-    service = new InternshipsService(repo, recruiters, {} as any, {} as any);
+    service = new InternshipsService(repo, recruiters, {} as any, applications, preferences);
   });
 
   it('posts under the signed-in recruiter', async () => {
@@ -252,13 +265,57 @@ describe('InternshipsService (create, update and delete)', () => {
       ForbiddenException,
     );
     expect(repo.update).not.toHaveBeenCalled();
-    expect(repo.delete).not.toHaveBeenCalled();
-    expect(repo.remove).not.toHaveBeenCalled();
+    expect(manager.delete).not.toHaveBeenCalled();
+  });
+
+  it('refuses a deadline that has passed, but lets an old posting keep its day', async () => {
+    const past = '2020-01-01T23:59:59+06:00';
+    await expect(
+      service.createInternship(owner.id, { ...dto, deadline: past }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    repo.findOne.mockResolvedValue({
+      id: 'i-1',
+      recruiter: { userId: owner.id },
+      deadline: new Date('2020-01-01T06:00:00Z'),
+    });
+    await service.updateInternship(owner, 'i-1', { deadline: past });
+    expect(repo.update).toHaveBeenCalledWith({ id: 'i-1' }, { deadline: new Date(past) });
+    await expect(
+      service.updateInternship(owner, 'i-1', { deadline: '2020-01-02T23:59:59+06:00' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('lets the owner delete', async () => {
     await service.deleteInternship(owner, 'i-1');
 
-    expect(repo.delete.mock.calls.length + repo.remove.mock.calls.length).toBe(1);
+    expect(manager.delete).toHaveBeenCalledExactlyOnceWith(Internship, { id: 'i-1' });
+    expect(manager.insert).not.toHaveBeenCalled();
+  });
+
+  it('tells applicants about a delete, unless they do not want to know or are gone', async () => {
+    const applicant = (n: number, gone = false) => ({
+      id: `a-${n}`,
+      studentProfileId: `p-${n}`,
+      studentProfile: gone ? null : { id: `p-${n}`, userId: `u-${n}` },
+    });
+    applications.find.mockResolvedValue([applicant(1), applicant(2), applicant(3, true)]);
+    preferences.channelsFor.mockResolvedValue(
+      new Map([
+        ['p-1', { inApp: true }],
+        ['p-2', { inApp: false }],
+        ['p-3', { inApp: true }],
+      ]),
+    );
+
+    await service.deleteInternship(owner, 'i-1');
+
+    expect(manager.insert).toHaveBeenCalledExactlyOnceWith(Notification, [
+      expect.objectContaining({
+        recipientUserId: 'u-1',
+        type: 'INTERNSHIP_REMOVED',
+        relatedEntityId: 'a-1',
+      }),
+    ]);
   });
 });

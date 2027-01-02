@@ -44,7 +44,7 @@ cp .env.example .env   # then edit the values
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME` | Credentials for the admin seed script |
 
-The currency comes from the subscription plan. After checkout, students return to `/payment/success` or `/payment/cancel` on the first address in `FRONTEND_URL`, unless the request body has other URLs. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
+The currency comes from the subscription plan. After checkout, students return to `/payment/success` or `/payment/cancel` on the first address in `FRONTEND_URL`, unless the request body has other URLs on one of those addresses. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
 
 ### Run
 
@@ -100,21 +100,26 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - A verification token is emailed at signup. If the email fails, the account is still created; use `POST /auth/resend-verification`.
 - Password reset tokens (`POST /auth/forgot-password`) are separate from email-verification tokens and expire after 1 hour.
 - Each login is a session. `POST /auth/logout` with the refresh token ends it, and its access tokens stop working immediately. A password reset ends every session; a password change ends all but the current one.
-- Login and registration allow 5 attempts per minute for one email and address, and 30 per address. Routes that send an email allow 3 per email every 15 minutes. Beyond that they return `429`.
+- A refresh token works once: `POST /auth/refresh` returns a new one. If an old one is used again more than a minute later, it may be stolen, so that session ends. Within that minute it still works, because a browser can send several requests at once.
+- Every signed-in user can make 300 requests per minute, and so can every address without a login. Login and registration allow 5 attempts per minute for one email and address, and 30 per address. Changing the password allows 5 attempts per minute per user. Routes that send an email allow 3 per email every 15 minutes. Beyond that they return `429`. Stripe webhooks have no limit. The counts are in memory, so they are right for one running copy of the API only; several copies would need a shared store such as Redis.
 - Suspended users (`PATCH /admin/users/:id/suspend`) cannot log in or refresh, and their existing access tokens stop working immediately.
-- Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
+- Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing. Students no longer see the internships of somebody who stopped being a recruiter.
+- Suspending or hiding a student, or giving them another role, stops their subscription from renewing, also in Stripe. Erasing the account ends it at once.
 - Students must be approved through student verification before they can apply. They upload a PDF, JPG or PNG (max 5 MB) as the `document` field of a multipart form. It is stored in the database, and only that student and admins can open it.
 - Students can add a resume when they apply (PDF, max 5 MB): send the application as a multipart form with the file in the `resume` field. It is stored in the database. Only that student, the recruiter who posted the internship and admins can open it.
 - Students choose in their alert preferences what they hear about and how. `applicationUpdates` covers sent applications and status changes, `internshipAlerts` covers saved searches, and `emailEnabled` and `inAppEnabled` switch each channel. Account emails, such as verification and password reset, are always sent.
+- Deleting an internship tells its applicants in the app (part of `applicationUpdates`), and they can still open their application. A reviewed verification document always gives the student an in-app notification.
+- While a recruiter is suspended or hidden, their internships are off the public pages and recommendations and take no applications.
 - A recruiter gets an in-app notification for each new application to their internships.
 - A saved search takes the filters of `GET /public/internships`: `search`, `location`, `workMode` and `sortBy`. With `alertEnabled`, the student hears about each newly posted internship that matches, once per internship.
 - Applications and saved internships include a short summary of the internship, and applicant lists include the student and the resume's name and size. Premium-only internship details are left out.
 - Suspending, reactivating, changing the role of or deleting a user, approving, rejecting or deleting a verification, and deleting a student profile are written to the audit log.
 - Admins cannot suspend, demote or delete themselves.
-- Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
-  - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
+- Premium is active while a student has an `ACTIVE` subscription whose period has not ended. A Stripe subscription that renews gets one day more, because Stripe charges about an hour after the period ends.
+  - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
-  - In demo mode, `POST /webhooks/stripe` accepts unsigned events for local tries, and refuses all of them in production and Docker.
+  - In demo mode, `POST /webhooks/stripe` accepts unsigned events only when `NODE_ENV` is `development` or `test`, so never in Docker or on a server.
+  - Only students with a verified email can pay, and only when they have no running subscription. After a failed renewal, `POST /subscriptions/cancel` ends the subscription at once, and the student can subscribe again.
   - A full refund (`POST /admin/payments/:id/refund`) ends Premium at once, also in Stripe. A partial refund does not, and neither does refunding an older month when a later payment covers the current period.
 
 ## API overview
@@ -157,18 +162,19 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 | Student profile admin | `GET /student-profile`, `DELETE /student-profile/:id`, `DELETE /student-profile/soft/:id` | Admin |
 | Student verification | `POST /student-verification`, `GET /student-verification/me`, `GET /student-verification/:id`, `GET /student-verification/:id/document`, `GET /student-verification/user/:userId` | Owning student / admin |
 | Verification admin | `GET /student-verification`, `PATCH /student-verification/:id/review`, `DELETE` routes | Admin |
-| Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/:id`, `GET /applications/:id/history`, `GET /applications/:id/resume` | Students |
-| Applicant management | `GET /internships/:id/applications`, `PATCH /applications/:id/status` | Owning recruiter (listing also admin) |
+| Applications | `POST /internships/:id/applications`, `GET /applications/me`, `GET /applications/me/progress`, `GET /applications/:id`, `GET /applications/:id/history`, `GET /applications/:id/resume` | Students |
+| Reply times | `GET /internships/:id/reply-stats`: how often and how fast the recruiter answers, from applications sent 7 to 180 days ago | Signed in |
+| Applicant management | `GET /internships/:id/applications`, `PATCH /applications/:id/status` (`REJECTED` needs a `reason`, which the student sees). Applications that wait 7 days for a first reply are put in one reminder a day, as a notification. | Owning recruiter (listing also admin) |
 | Saved internships | `/saved-internships` | Students |
 | Saved searches | `/saved-searches` (CRUD, `PATCH /:id/alert-toggle`) | Students |
 | Alert preferences | `GET/PATCH /alert-preferences` | Students |
 | Notifications | `/notifications`, `/notifications/unread-count`, `PATCH /notifications/read-all`, `PATCH /notifications/:id/read` | Signed in |
 | Plans | `GET /subscription-plans`, `GET /subscription-plans/:id` (admin can create/update/delete) | Anyone / admin |
 | Subscriptions | `GET /subscriptions/my-subscription`, `POST /subscriptions/cancel` | Signed in |
-| Payments | `POST /payments/demo-pay`, `POST /payments/checkout-session`, `GET /payments/history`, `GET /payments/:id` (own only) | Signed in |
+| Payments | `POST /payments/demo-pay`, `POST /payments/checkout-session`, `GET /payments/history`, `GET /payments/:id` (own only) | Signed in; paying is for students |
 | Stripe webhook | `POST /webhooks/stripe` | Stripe |
 | Premium features | `GET /recommendations`, `GET /internships/:id/insights` | Premium students / admin |
-| Admin | `/admin/users`, `/admin/dashboard/sign-ups`, `/admin/dashboard/revenue`, `/admin/payments`, `/admin/subscriptions`, `/admin/analytics/overview`, `/admin/audit-logs` | Admin |
+| Admin (revenue is per currency) | `/admin/users`, `/admin/dashboard/sign-ups`, `/admin/dashboard/revenue`, `/admin/payments`, `/admin/subscriptions`, `/admin/analytics/overview`, `/admin/audit-logs` | Admin |
 
 See Swagger UI for request bodies and response shapes.
 

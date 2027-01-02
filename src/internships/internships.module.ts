@@ -6,6 +6,7 @@ import { InternshipsController } from './internships.controller.js';
 import { PublicInternshipsController } from './public-internships.controller.js';
 import { Internship } from './entities/internship.entity.js';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module.js';
+import { AlertPreferencesModule } from '../alert-preferences/alert-preferences.module.js';
 import { Application } from '../applications/entities/application.entity.js';
 
 @Module({
@@ -13,6 +14,7 @@ import { Application } from '../applications/entities/application.entity.js';
     TypeOrmModule.forFeature([Internship, Application]),
     RecruitersModule,
     SubscriptionsModule,
+    AlertPreferencesModule,
   ],
   controllers: [PublicInternshipsController, InternshipsController],
   providers: [InternshipsService],

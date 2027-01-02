@@ -1,10 +1,11 @@
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import { Notification } from '../notifications/entities/notification.entity.js';
 import type { DocumentFile } from '../student-verification/document-file.js';
 import { ApplicationsService } from './applications.service.js';
 import { APPLICATION_STATUSES } from './constants/application-status.constant.js';
+import type { RejectionReason } from './constants/rejection-reason.constant.js';
 import { ApplicationStatusHistory } from './entities/application-status-history.entity.js';
 import { Application } from './entities/application.entity.js';
 import { ResumeFile } from './entities/resume-file.entity.js';
@@ -72,7 +73,7 @@ describe('ApplicationsService', () => {
       status: 'ACTIVE',
       visibility: 'STANDARD',
       deadline: new Date(Date.now() + 86_400_000),
-      recruiter: { userId: recruiter.id },
+      recruiter: { userId: recruiter.id, user: { status: 'ACTIVE', role: UserRole.RECRUITER } },
     };
     const ids = new Map<unknown, string>([
       [Application, 'app-1'],
@@ -87,6 +88,7 @@ describe('ApplicationsService', () => {
       manager: {
         create: vi.fn((_entity, data) => data),
         save: vi.fn((target, row) => Promise.resolve({ id: ids.get(target), ...row })),
+        update: vi.fn().mockResolvedValue({ affected: 1 }),
       },
     };
     applicationsRepo = {
@@ -163,6 +165,7 @@ describe('ApplicationsService', () => {
       expect(queryRunner.release).toHaveBeenCalledOnce();
       expect(emails.sendApplicationSubmittedEmail).toHaveBeenCalledExactlyOnceWith(student.email, {
         studentName: 'Sam Student',
+        applicationId: 'app-1',
         internshipTitle: 'Backend Intern',
         companyName: 'Novatech',
       });
@@ -212,6 +215,21 @@ describe('ApplicationsService', () => {
       ['names an unknown internship', () => (internship = null), NotFoundException],
       ['is late', () => (internship.deadline = new Date(Date.now() - 1000)), ConflictException],
       ['picks a closed one', () => (internship.status = 'INACTIVE'), ConflictException],
+      [
+        'picks one of a suspended recruiter',
+        () => (internship.recruiter.user.status = 'SUSPENDED'),
+        ConflictException,
+      ],
+      [
+        'picks one of somebody who is no longer a recruiter',
+        () => (internship.recruiter.user.role = UserRole.STUDENT),
+        ConflictException,
+      ],
+      [
+        'picks one of a hidden recruiter',
+        () => (internship.recruiter.user = null),
+        ConflictException,
+      ],
       [
         'picks a Premium one without Premium',
         () => (internship.visibility = 'PREMIUM_EXCLUSIVE'),
@@ -331,6 +349,15 @@ describe('ApplicationsService', () => {
       },
     );
 
+    it('stays open for the student when the internship was deleted', async () => {
+      application();
+      internship = null;
+      for (const read of Object.values(reads)) {
+        await expect(read(student)).resolves.toBeDefined();
+        await expect(read(otherStudent)).rejects.toThrow(ForbiddenException);
+      }
+    });
+
     it('lists the history from old to new', async () => {
       application();
       await service.findApplicationHistory(student, 'app-1');
@@ -348,8 +375,12 @@ describe('ApplicationsService', () => {
   });
 
   describe('changing the status', () => {
-    const move = (status: string, by = recruiter, note?: string) =>
-      service.updateStatus(by, 'app-1', { status, note });
+    const move = (
+      status: string,
+      by = recruiter,
+      note?: string,
+      reason: RejectionReason | undefined = status === 'REJECTED' ? 'POSITION_FILLED' : undefined,
+    ) => service.updateStatus(by, 'app-1', { status, note, reason });
 
     const allowed = [
       'APPLIED > UNDER_REVIEW',
@@ -384,6 +415,7 @@ describe('ApplicationsService', () => {
           fromStatus: 'APPLIED',
           toStatus: 'UNDER_REVIEW',
           note: 'Nice project',
+          reason: null,
         },
       ]);
       expect(saved(Notification)).toMatchObject([
@@ -406,6 +438,36 @@ describe('ApplicationsService', () => {
       expect(emails.sendApplicationStatusUpdatedEmail).toHaveBeenCalledTimes(mails);
     });
 
+    it('saves and sends the reason of a rejection', async () => {
+      application();
+      await move('REJECTED', recruiter, 'We need Docker.', 'MISSING_SKILL');
+      const told = { note: 'We need Docker.', reason: 'MISSING_SKILL' };
+      expect(saved(ApplicationStatusHistory)).toMatchObject([told]);
+      expect(emails.sendApplicationStatusUpdatedEmail).toHaveBeenCalledWith(
+        student.email,
+        expect.objectContaining(told),
+      );
+    });
+
+    it('does not reject without an explanation', async () => {
+      const reject = (note?: string, reason?: RejectionReason) => {
+        application();
+        return service.updateStatus(recruiter, 'app-1', { status: 'REJECTED', note, reason });
+      };
+      await expect(reject('Sorry')).rejects.toThrow(BadRequestException);
+      await expect(reject('  ', 'OTHER')).rejects.toThrow(BadRequestException);
+      expect(saved(ApplicationStatusHistory)).toEqual([]);
+      expect(await reject('We stopped the project.', 'OTHER')).toMatchObject({
+        status: 'REJECTED',
+      });
+    });
+
+    it('keeps no reason for another status', async () => {
+      application();
+      await move('UNDER_REVIEW', recruiter, undefined, 'OTHER');
+      expect(saved(ApplicationStatusHistory)).toMatchObject([{ reason: null }]);
+    });
+
     it('still works when the student is gone', async () => {
       application();
       profilesRepo.findOne.mockResolvedValue(null);
@@ -421,6 +483,20 @@ describe('ApplicationsService', () => {
       await expect(move('UNDER_REVIEW')).rejects.toThrow(NotFoundException);
       applicationsRepo.findOne.mockResolvedValue(null);
       await expect(move('UNDER_REVIEW')).rejects.toThrow(NotFoundException);
+    });
+
+    it('refuses when somebody else changed the status in the meantime', async () => {
+      application();
+      queryRunner.manager.update.mockResolvedValue({ affected: 0 });
+      await expect(move('UNDER_REVIEW')).rejects.toThrow(ConflictException);
+      expect(queryRunner.manager.update).toHaveBeenCalledWith(
+        Application,
+        { id: 'app-1', status: 'APPLIED' },
+        { status: 'UNDER_REVIEW' },
+      );
+      expect(queryRunner.rollbackTransaction).toHaveBeenCalledOnce();
+      expect(saved(ApplicationStatusHistory)).toEqual([]);
+      expect(emails.sendApplicationStatusUpdatedEmail).not.toHaveBeenCalled();
     });
 
     it('undoes the step and sends no email when saving fails', async () => {

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -81,12 +82,17 @@ export class ApplicationsService {
 
     const internship = await this.internshipsRepository.findOne({
       where: { id: internshipId },
-      relations: { recruiter: true },
+      relations: { recruiter: { user: true } },
     });
     if (!internship) {
       throw new NotFoundException('Internship not found.');
     }
-    if (internship.status !== 'ACTIVE') {
+    const { recruiter } = internship;
+    // `user` is missing when the account is hidden.
+    const recruiterGone =
+      recruiter &&
+      (recruiter.user?.status !== 'ACTIVE' || recruiter.user.role !== UserRole.RECRUITER);
+    if (internship.status !== 'ACTIVE' || recruiterGone) {
       throw new ConflictException(
         'This internship is not accepting applications.',
       );
@@ -185,6 +191,7 @@ export class ApplicationsService {
           user.email,
           {
             studentName,
+            applicationId: application.id,
             internshipTitle: internship.title,
             companyName: internship.companyName,
           },
@@ -315,6 +322,14 @@ export class ApplicationsService {
       );
     }
 
+    const reason = dto.status === 'REJECTED' ? dto.reason : undefined;
+    if (dto.status === 'REJECTED' && !reason) {
+      throw new BadRequestException('Choose a reason for the rejection.');
+    }
+    if (reason === 'OTHER' && !dto.note?.trim()) {
+      throw new BadRequestException('Explain the other reason in the note.');
+    }
+
     const studentProfile = await this.studentProfilesRepository.findOne({
       where: { id: application.studentProfileId },
       relations: { user: true },
@@ -326,8 +341,19 @@ export class ApplicationsService {
     await queryRunner.startTransaction();
 
     try {
+      // Only from the status that was checked above: of two changes at the same moment,
+      // the second finds no row.
+      const { affected } = await queryRunner.manager.update(
+        Application,
+        { id, status: previousStatus },
+        { status: dto.status },
+      );
+      if (!affected) {
+        throw new ConflictException(
+          'The status was changed in the meantime. Reload the application and try again.',
+        );
+      }
       application.status = dto.status;
-      await queryRunner.manager.save(application);
 
       await queryRunner.manager.save(
         ApplicationStatusHistory,
@@ -336,6 +362,7 @@ export class ApplicationsService {
           fromStatus: previousStatus,
           toStatus: dto.status,
           note: dto.note ?? null,
+          reason: reason ?? null,
         }),
       );
 
@@ -363,6 +390,7 @@ export class ApplicationsService {
             companyName: internship.companyName,
             newStatus: dto.status,
             note: dto.note,
+            reason,
           },
         );
       }
@@ -396,6 +424,18 @@ export class ApplicationsService {
       return application;
     }
 
+    // Before the internship is looked up, because students keep their applications
+    // when it is deleted.
+    if (user.role !== UserRole.RECRUITER) {
+      const profile = await this.studentProfilesRepository.findOne({
+        where: { userId: user.id },
+      });
+      if (!profile || application.studentProfileId !== profile.id) {
+        throw new ForbiddenException('You can only view your own applications.');
+      }
+      return application;
+    }
+
     const internship = await this.internshipsRepository.findOne({
       where: { id: application.internshipId },
       relations: { recruiter: true },
@@ -404,22 +444,11 @@ export class ApplicationsService {
       throw new NotFoundException('Internship not found.');
     }
 
-    if (user.role === UserRole.RECRUITER) {
-      if (internship.recruiter?.userId !== user.id) {
-        throw new ForbiddenException(
-          'You can only view applications for your own internships.',
-        );
-      }
-      return application;
+    if (internship.recruiter?.userId !== user.id) {
+      throw new ForbiddenException(
+        'You can only view applications for your own internships.',
+      );
     }
-
-    const profile = await this.studentProfilesRepository.findOne({
-      where: { userId: user.id },
-    });
-    if (!profile || application.studentProfileId !== profile.id) {
-      throw new ForbiddenException('You can only view your own applications.');
-    }
-
     return application;
   }
 
