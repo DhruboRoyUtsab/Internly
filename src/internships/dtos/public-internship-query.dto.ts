@@ -16,6 +16,7 @@ export class PublicInternshipQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100_000)
   page?: number;
 
   /** Items per page (max 50). */

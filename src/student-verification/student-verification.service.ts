@@ -16,6 +16,7 @@ import { CreateStudentVerificationDto } from './dto/create-student-verification.
 import { ReviewStudentVerificationDto } from './dto/review-student-verification.dto.js';
 import { actorOf } from '../audit-logs/actor.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
+import { Notification } from '../notifications/entities/notification.entity.js';
 import type { DocumentFile } from './document-file.js';
 
 @Injectable()
@@ -27,6 +28,8 @@ export class StudentVerificationService {
     private readonly documentRepo: Repository<VerificationDocument>,
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
     private readonly auditLogs: AuditLogsService,
+    @InjectRepository(Notification)
+    private readonly notificationRepo: Repository<Notification>,
   ) {}
 
   /** Students act for themselves; admins may act for anyone (userId required). */
@@ -183,6 +186,8 @@ export class StudentVerificationService {
         reviewedAt: new Date(),
       },
     );
+    // Reviewing it again with the same result is no news.
+    if (review.status !== verify.status) await this.notifyStudent(verify, review);
     await this.auditLogs.log({
       ...actorOf(admin),
       action: `VERIFICATION_${review.status}`,
@@ -198,6 +203,25 @@ export class StudentVerificationService {
     return this.getStudentVerificationById(id);
   }
 
+  /** About the account itself, so alert preferences do not apply. */
+  private async notifyStudent(
+    { id, userId }: StudentVerifications,
+    { status, adminNote }: ReviewStudentVerificationDto,
+  ): Promise<void> {
+    const approved = status === 'APPROVED';
+    await this.notificationRepo.insert({
+      recipientUserId: userId,
+      type: `VERIFICATION_${status}`,
+      title: approved ? 'Student document approved' : 'Student document rejected',
+      message:
+        (approved
+          ? 'Your student document was approved. You can now apply to internships.'
+          : 'Your student document was rejected. You can submit a new one.') +
+        (adminNote ? ` Note: ${adminNote}` : ''),
+      relatedEntityId: id,
+    });
+  }
+
   async deleteStudentVerification(id: string, admin: AuthenticatedUser): Promise<string> {
     const request = await this.verifyRepo.findOne({ where: { id }, withDeleted: true });
     const res = (await this.verifyRepo.delete(id)).affected;
@@ -205,7 +229,7 @@ export class StudentVerificationService {
       await this.logRemoval(admin, 'VERIFICATION_DELETED', request);
       return `Verification request Deleted Successfully id ${id}`;
     }
-    return 'Verification request not Found';
+    throw new NotFoundException('Verification request not found!');
   }
 
   async deleteStudentVerificationSoft(id: string, admin: AuthenticatedUser): Promise<string> {
@@ -215,7 +239,7 @@ export class StudentVerificationService {
       await this.logRemoval(admin, 'VERIFICATION_HIDDEN', request);
       return `Verification request Deleted Successfully id ${id}`;
     }
-    return 'Verification request not Found';
+    throw new NotFoundException('Verification request not found!');
   }
 
   private async logRemoval(

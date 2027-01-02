@@ -10,22 +10,27 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { NotNull } from '../../common/decorators/not-null.decorator.js';
+import { Trim } from '../../common/decorators/trim.decorator.js';
 import {
   InternshipVisibility,
   WorkMode,
 } from '../enums/internships.enum.js';
 
 export class CreateInternshipDto {
+  @Trim()
   @IsString()
   @MinLength(5)
   @MaxLength(150)
   title: string;
 
+  @Trim()
   @IsString()
   @MinLength(2)
   @MaxLength(150)
   companyName: string;
 
+  @Trim()
   @IsString()
   @MinLength(20)
   @MaxLength(5000)
@@ -50,7 +55,7 @@ export class CreateInternshipDto {
   @Max(1000000)
   stipend?: number | null;
 
-  @IsOptional()
+  @NotNull()
   @IsInt()
   @Min(1)
   @Max(1000)
@@ -61,7 +66,7 @@ export class CreateInternshipDto {
   @MaxLength(1000)
   skills?: string | null;
 
-  @IsOptional()
+  @NotNull()
   @IsEnum(InternshipVisibility, {
     message: 'visibility must be one of STANDARD, PREMIUM_EXCLUSIVE',
   })

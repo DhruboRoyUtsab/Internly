@@ -95,6 +95,21 @@ describe('SubscriptionsService', () => {
       expect(mockStripeService.cancelSubscription).not.toHaveBeenCalled();
     });
 
+    it('ends a subscription with a failed payment at once', async () => {
+      mockSubRepo.findOne.mockResolvedValue({
+        id: 'sub-1',
+        userId: 'student-1',
+        status: SubscriptionStatus.PAST_DUE,
+        stripeSubscriptionId: 'sub_real_123',
+      });
+      expect(await service.cancelStudentSubscription('student-1')).toMatchObject({
+        status: SubscriptionStatus.CANCELED,
+        cancelAtPeriodEnd: false,
+        endedAt: expect.any(Date),
+      });
+      expect(mockStripeService.cancelSubscription).toHaveBeenCalledWith('sub_real_123', false);
+    });
+
     it('should throw NotFoundException if student has no active subscription', async () => {
       mockSubRepo.findOne.mockResolvedValue(null);
 
@@ -104,27 +119,78 @@ describe('SubscriptionsService', () => {
     });
   });
 
+  describe('stopBilling (an admin closes the account)', () => {
+    const admin: any = { id: 'admin-1', email: 'a@x.test', role: 'ADMIN' };
+    const paying = (values: object = {}) => ({
+      id: 'sub-1',
+      status: SubscriptionStatus.ACTIVE,
+      stripeSubscriptionId: 'sub_real_1',
+      ...values,
+    });
+
+    it('keeps the paid time when the account can come back, and ends at once otherwise', async () => {
+      mockSubRepo.find.mockResolvedValueOnce([paying()]).mockResolvedValueOnce([paying()]);
+      await service.stopBilling('u1', admin);
+      expect(mockStripeService.cancelSubscription).toHaveBeenLastCalledWith('sub_real_1', true);
+      await service.stopBilling('u1', admin, { now: true });
+      expect(mockStripeService.cancelSubscription).toHaveBeenLastCalledWith('sub_real_1', false);
+      expect(mockSubRepo.save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: SubscriptionStatus.CANCELED }),
+      );
+    });
+
+    it('leaves one alone that is ending already', async () => {
+      mockSubRepo.find.mockResolvedValue([paying({ cancelAtPeriodEnd: true })]);
+      await service.stopBilling('u1', admin);
+      expect(mockStripeService.cancelSubscription).not.toHaveBeenCalled();
+    });
+
+    it('tells the admin when Stripe could not be reached', async () => {
+      mockSubRepo.find.mockResolvedValue([paying()]);
+      mockStripeService.cancelSubscription.mockRejectedValue(new Error('Stripe is down'));
+      await expect(service.stopBillingAfterChange('u1', admin)).rejects.toThrow(
+        /changed.*Subscriptions/,
+      );
+      expect(mockSubRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getAnalyticsOverview (Platform Billing Analytics & MRR)', () => {
-    it('should calculate total revenue, active subscribers, and MRR accurately', async () => {
-      mockSubRepo.count
-        .mockResolvedValueOnce(10) // 10 active subscribers
-        .mockResolvedValueOnce(15); // 15 total subscribers
+    it('adds up each currency on its own, with the real plan prices', async () => {
+      const premium = { price: '4.99', currency: 'USD' };
+      const status = SubscriptionStatus.ACTIVE;
+      mockSubRepo.find.mockResolvedValue([
+        { status, plan: premium },
+        { status, plan: { price: '500.00', currency: 'BDT' } },
+        { status, plan: premium, cancelAtPeriodEnd: true },
+        { status, plan: premium, currentPeriodEnd: new Date('2026-01-01') },
+      ]);
+      mockSubRepo.count.mockResolvedValue(15);
 
       mockPaymentRepo.find.mockResolvedValue([
-        { status: PaymentStatus.SUCCEEDED, amount: 4.99 },
-        { status: PaymentStatus.SUCCEEDED, amount: 4.99 },
-        { status: PaymentStatus.FAILED, amount: 4.99 },
-        { status: PaymentStatus.REFUNDED, amount: 4.99, refundedAmount: 4.99 },
+        { status: PaymentStatus.SUCCEEDED, amount: '4.99', currency: 'USD' },
+        { status: PaymentStatus.SUCCEEDED, amount: '500.00', currency: 'bdt' },
+        { status: PaymentStatus.FAILED, amount: '4.99', currency: 'USD' },
+        {
+          status: PaymentStatus.REFUNDED,
+          amount: '4.99',
+          refundedAmount: '4.99',
+          currency: 'USD',
+        },
       ]);
 
       const analytics = await service.getAnalyticsOverview();
 
-      expect(analytics.activeSubscribers).toBe(10);
-      expect(analytics.totalSubscribers).toBe(15);
-      expect(analytics.monthlyRecurringRevenue).toBe(49.9); // 10 * 4.99
-      expect(analytics.successfulPayments).toBe(2);
-      expect(analytics.failedPayments).toBe(1);
-      expect(analytics.refundedAmount).toBe(4.99);
+      expect(analytics).toEqual({
+        revenue: [
+          { currency: 'BDT', total: 500, refunded: 0, monthlyRecurring: 500 },
+          { currency: 'USD', total: 4.99, refunded: 4.99, monthlyRecurring: 4.99 },
+        ],
+        activeSubscribers: 3,
+        totalSubscribers: 15,
+        successfulPayments: 2,
+        failedPayments: 1,
+      });
     });
   });
 });

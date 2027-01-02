@@ -1,6 +1,5 @@
 import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
 import { RegisterStudentDto } from './dto/register-student.dto.js';
 import { Users } from '../users/entity/user.entity.js';
@@ -89,7 +88,7 @@ export class AuthController {
 
   @ApiOperation({ summary: 'Change password (requires login)' })
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, ThrottlerGuard)
+  @UseGuards(JwtAuthGuard)
   @LimitPasswordChecks()
   @Post('change-password')
   changePassword(

@@ -7,9 +7,11 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { Trim } from '../../common/decorators/trim.decorator.js';
 
 export class RegisterRecruiterDto {
   @ApiProperty({ example: 'Nazmus Sadat', description: 'Full name of the recruiter' })
+  @Trim()
   @IsNotEmpty()
   @IsString()
   @MaxLength(100)

@@ -1,6 +1,7 @@
 import { Injectable, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
+import { hasPremium } from './premium-period.js';
 import { Subscription } from './entities/subscription.entity.js';
 import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js';
 
@@ -27,32 +28,16 @@ export class PremiumEntitlementService {
       return false;
     }
 
-    const now = new Date();
-
-    const activeSubscription = await this.subscriptionRepository.findOne({
-      where: [
-        {
-          userId,
-          status: SubscriptionStatus.ACTIVE,
-          currentPeriodEnd: MoreThan(now),
-        },
-        {
-          userId,
-          status: SubscriptionStatus.ACTIVE,
-          currentPeriodEnd: IsNull(),
-        },
-      ],
+    const active = await this.subscriptionRepository.find({
+      where: { userId, status: SubscriptionStatus.ACTIVE },
     });
-
-    return !!activeSubscription;
+    return active.some((subscription) => hasPremium(subscription));
   }
 
   /**
    * Detailed entitlement details for profile/dashboard views.
    */
   async getStudentEntitlement(userId: string): Promise<PremiumEntitlementInfo> {
-    const now = new Date();
-
     const subscription = await this.subscriptionRepository.findOne({
       where: { userId },
       relations: { plan: true },
@@ -63,12 +48,8 @@ export class PremiumEntitlementService {
       return { isPremium: false };
     }
 
-    const isActive =
-      subscription.status === SubscriptionStatus.ACTIVE &&
-      (!subscription.currentPeriodEnd || subscription.currentPeriodEnd > now);
-
     return {
-      isPremium: isActive,
+      isPremium: hasPremium(subscription),
       status: subscription.status,
       planName: subscription.plan?.name ?? 'Premium Student Plan',
       expiresAt: subscription.currentPeriodEnd,

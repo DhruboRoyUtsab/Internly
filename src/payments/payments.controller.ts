@@ -13,15 +13,19 @@ import { PaymentsService } from './payments.service.js';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto.js';
 import { DemoPayDto } from './dto/demo-pay.dto.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../common/guards/roles.guard.js';
+import { Roles } from '../common/decorators/roles.decorator.js';
+import { UserRole } from '../common/enums/user-role.enum.js';
 import { CurrentUser, AuthenticatedUserPayload } from '../common/decorators/current-user.decorator.js';
 
 @ApiTags('Payments')
 @ApiBearerAuth('JWT-auth')
 @Controller('payments')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class PaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
+  @Roles(UserRole.STUDENT)
   @Post('demo-pay')
   @ApiOperation({
     summary: '1-Click Demo Payment ($4.99)',
@@ -35,6 +39,7 @@ export class PaymentsController {
     return await this.paymentsService.processDemoPayment(user.id, dto);
   }
 
+  @Roles(UserRole.STUDENT)
   @Post('checkout-session')
   async createCheckoutSession(
     @CurrentUser() user: AuthenticatedUserPayload,

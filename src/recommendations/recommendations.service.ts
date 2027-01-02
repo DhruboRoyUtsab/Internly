@@ -8,6 +8,7 @@ import {
   InternshipStatus,
   WorkMode,
 } from '../internships/enums/internships.enum.js';
+import { RECRUITER_ACTIVE } from '../internships/recruiter-active.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { mentions, skillsByKey, splitList } from './skill-match.js';
 
@@ -124,14 +125,6 @@ export class RecommendationsService {
       .slice(0, MAX_RECOMMENDATIONS)
       .map(({ item }) => item);
 
-    await this.auditLogsService.log({
-      actorId: studentId,
-      actorRole: 'STUDENT',
-      action: 'VIEW_PREMIUM_RECOMMENDATIONS',
-      entityName: 'Recommendation',
-      newValues: { count: recommendations.length },
-    });
-
     return {
       studentId,
       needsSkills: skills.size === 0,
@@ -147,6 +140,7 @@ export class RecommendationsService {
   ): Promise<InternshipInsights> {
     // The same internships that GET /public/internships/:id shows.
     const internship = await this.internships.findOneBy({
+      ...RECRUITER_ACTIVE,
       id: internshipId,
       status: InternshipStatus.ACTIVE,
     });
@@ -209,6 +203,8 @@ export class RecommendationsService {
   private openInternships(studentProfileId: string): Promise<Internship[]> {
     return this.internships
       .createQueryBuilder('i')
+      .innerJoin('i.recruiter', 'r')
+      .innerJoin('r.user', 'u', "u.status = 'ACTIVE' AND u.role = 'RECRUITER' AND u.deleteAt IS NULL")
       .where('i.status = :status', { status: InternshipStatus.ACTIVE })
       .andWhere('i.deadline >= :now', { now: new Date() })
       .andWhere('i.skills IS NOT NULL')

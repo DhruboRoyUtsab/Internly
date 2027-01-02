@@ -33,7 +33,6 @@ describe('StudentProfileService', () => {
     }
     profileRepo = {
       findOne: vi.fn().mockResolvedValue(profile),
-      findOneBy: vi.fn().mockResolvedValue(profile),
       find: vi.fn().mockResolvedValue([profile]),
       create: vi.fn((data) => data),
       save: vi.fn((data) => Promise.resolve({ id: 'profile-new', ...data })),
@@ -60,12 +59,22 @@ describe('StudentProfileService', () => {
     });
 
     it('creates one when there is none', async () => {
-      profileRepo.findOneBy.mockResolvedValue(null);
+      profileRepo.findOne.mockResolvedValue(null);
       expect(await service.createStudentProfile(student, { department: 'CSE' } as any)).toEqual({
         id: 'profile-new',
         userId: student.id,
         department: 'CSE',
       });
+    });
+
+    it('starts over with a profile that an admin hid', async () => {
+      profileRepo.findOne.mockResolvedValueOnce({ ...profile, deleteAt: new Date() });
+      await service.createStudentProfile(student, { department: 'CSE' } as any);
+      expect(profileRepo.update).toHaveBeenCalledWith(
+        'profile-1',
+        expect.objectContaining({ department: 'CSE', skills: null, deleteAt: null }),
+      );
+      expect(profileRepo.save).not.toHaveBeenCalled();
     });
 
     it('refuses a student who names someone else', async () => {
@@ -151,7 +160,9 @@ describe('StudentProfileService', () => {
     profileRepo.delete.mockResolvedValueOnce({ affected: 1 }).mockResolvedValueOnce({ affected: 0 });
     profileRepo.softDelete.mockResolvedValueOnce({ affected: 1 });
     expect(await service.deleteStudentProfile('profile-1', admin)).toContain('Deleted');
-    expect(await service.deleteStudentProfile('profile-1', admin)).toContain('not Found');
+    await expect(service.deleteStudentProfile('profile-1', admin)).rejects.toThrow(
+      NotFoundException,
+    );
     expect(await service.deleteStudentProfileSoft('profile-1', admin)).toContain('Deleted');
     expect(auditLogs.log.mock.calls.map(([entry]: any) => entry.action)).toEqual([
       'STUDENT_PROFILE_DELETED',

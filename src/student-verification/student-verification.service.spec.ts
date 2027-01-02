@@ -28,6 +28,7 @@ describe('StudentVerificationService', () => {
   let documentRepo: any;
   let userRepo: any;
   let auditLogs: any;
+  let notifications: any;
 
   const existing = (values: object) => {
     const request = { id: 'ver-1', userId: student.id, status: 'PENDING', deleteAt: null, ...values };
@@ -53,7 +54,14 @@ describe('StudentVerificationService', () => {
     documentRepo = { findOne: vi.fn().mockResolvedValue(file) };
     userRepo = { findOneBy: vi.fn(({ id }) => Promise.resolve({ id, role: UserRole.STUDENT })) };
     auditLogs = { log: vi.fn() };
-    service = new StudentVerificationService(verifyRepo, documentRepo, userRepo, auditLogs);
+    notifications = { insert: vi.fn() };
+    service = new StudentVerificationService(
+      verifyRepo,
+      documentRepo,
+      userRepo,
+      auditLogs,
+      notifications,
+    );
   });
 
   describe('submitting', () => {
@@ -182,6 +190,19 @@ describe('StudentVerificationService', () => {
         oldValues: { status: 'PENDING', adminNote: null },
         newValues: { status, adminNote: 'Checked', userId: student.id },
       });
+      expect(notifications.insert).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          recipientUserId: student.id,
+          type: `VERIFICATION_${status}`,
+          message: expect.stringContaining('Checked'),
+        }),
+      );
+    });
+
+    it('does not tell the student the same result twice', async () => {
+      existing({ status: 'APPROVED' });
+      await service.reviewStudentVerification('ver-1', { status: 'APPROVED' }, admin);
+      expect(notifications.insert).not.toHaveBeenCalled();
     });
 
     it('logs nothing when the request does not exist', async () => {
@@ -197,7 +218,9 @@ describe('StudentVerificationService', () => {
     verifyRepo.delete.mockResolvedValueOnce({ affected: 1 }).mockResolvedValueOnce({ affected: 0 });
     verifyRepo.softDelete.mockResolvedValueOnce({ affected: 1 });
     expect(await service.deleteStudentVerification('ver-1', admin)).toContain('Deleted');
-    expect(await service.deleteStudentVerification('ver-1', admin)).toContain('not Found');
+    await expect(service.deleteStudentVerification('ver-1', admin)).rejects.toThrow(
+      NotFoundException,
+    );
     expect(await service.deleteStudentVerificationSoft('ver-1', admin)).toContain('Deleted');
     expect(auditLogs.log.mock.calls.map(([entry]: any) => entry.action)).toEqual([
       'VERIFICATION_DELETED',
