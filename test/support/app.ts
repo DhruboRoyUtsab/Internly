@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { PGlite } from '@electric-sql/pglite';
 import { uuid_ossp } from '@electric-sql/pglite/contrib/uuid_ossp';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import type { Type } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -164,10 +165,13 @@ export async function startApp() {
     return { id, email, password: PASSWORD, ...data };
   };
 
+  /** A service of the app. Import its class after startApp(), which loads the modules anew. */
+  const get = <T>(service: Type<T>): T => app.get(service, { strict: false });
+
   const close = async () => {
     await app.close();
     await stop();
   };
 
-  return { call, close, createAccount, dataSource, login, mailedToken, mails };
+  return { call, close, createAccount, dataSource, get, login, mailedToken, mails };
 }

@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ApplicationInsightsService } from './application-insights.service.js';
 import { ApplicationsService } from './applications.service.js';
 import { ApplicationsController } from './applications.controller.js';
+import { ReplyRemindersService } from './reply-reminders.service.js';
 import { Application } from './entities/application.entity.js';
 import { ApplicationStatusHistory } from './entities/application-status-history.entity.js';
 import { ResumeFile } from './entities/resume-file.entity.js';
@@ -29,6 +31,6 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module.js';
     SubscriptionsModule,
   ],
   controllers: [ApplicationsController],
-  providers: [ApplicationsService],
+  providers: [ApplicationsService, ApplicationInsightsService, ReplyRemindersService],
 })
 export class ApplicationsModule {}

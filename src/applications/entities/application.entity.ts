@@ -68,6 +68,10 @@ export class Application {
   })
   appliedAt: Date;
 
+  /** When the recruiter was reminded that this one waits for a reply. */
+  @Column({ name: 'reminded_at', type: 'timestamptz', nullable: true })
+  remindedAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

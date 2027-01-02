@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 
 import { Application } from './application.entity.js';
+import type { RejectionReason } from '../constants/rejection-reason.constant.js';
 
 @Entity('application_status_history')
 export class ApplicationStatusHistory{
@@ -45,6 +46,14 @@ export class ApplicationStatusHistory{
         nullable: true,
     })
     note!: string|null;
+
+    /** Only for a rejection. Null for those from before reasons were asked. */
+    @Column({
+        type: 'varchar',
+        length: 30,
+        nullable: true,
+    })
+    reason!: RejectionReason|null;
 
     @CreateDateColumn({
         name: 'created_at',

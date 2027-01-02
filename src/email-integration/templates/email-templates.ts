@@ -1,8 +1,12 @@
+import { REJECTION_REASONS } from '../../applications/constants/rejection-reason.constant.js';
+import type { RejectionReason } from '../../applications/constants/rejection-reason.constant.js';
 import { escapeHtml } from '../../common/utils/escape-html.js';
 import { allowedOrigins } from '../../common/utils/http-config.js';
+import { emailButton, emailCard, emailNote } from '../../mail/email-layout.js';
 
 export interface ApplicationSubmittedEmailData {
   studentName: string;
+  applicationId: string;
   internshipTitle: string;
   companyName: string;
 }
@@ -13,6 +17,8 @@ export interface ApplicationStatusUpdatedEmailData {
   companyName: string;
   newStatus: string;
   note?: string;
+  /** Only for a rejection. */
+  reason?: RejectionReason;
 }
 
 export interface InternshipMatchEmailData {
@@ -24,71 +30,61 @@ export interface InternshipMatchEmailData {
   deadline: Date;
 }
 
-function baseLayout(
-  title: string,
-  bodyHtml: string,
-  reason = 'You are receiving this email because you have an account on Internly.',
-): string {
-  return `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1f2937;">
-      <h2 style="color: #2563eb; margin: 0 0 16px;">${title}</h2>
-      ${bodyHtml}
-      <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
-      <p style="font-size: 12px; color: #9ca3af;">
-        ${reason}
-      </p>
-    </div>
-  `;
-}
+const ACCOUNT =
+  'You are receiving this email because you have an account on Internly.';
+
+/** An address on the website. FRONTEND_URL can hold several; the first is the main one. */
+const page = (path: string) => allowedOrigins(process.env.FRONTEND_URL)[0] + path;
+
+/** 'UNDER_REVIEW' becomes 'Under review', like on the website. */
+const statusName = (status: string) =>
+  status.charAt(0) + status.slice(1).toLowerCase().replaceAll('_', ' ');
 
 // Names, titles, company names and recruiter notes are user input: escape them
 // so nobody can inject links or markup into emails sent to other users.
 export function applicationSubmittedTemplate(
   data: ApplicationSubmittedEmailData,
 ): string {
-  return baseLayout(
-    'Application Submitted',
-    `
-    <p>Hi ${escapeHtml(data.studentName)},</p>
-    <p>Your application for <strong>${escapeHtml(data.internshipTitle)}</strong>
-       at <strong>${escapeHtml(data.companyName)}</strong> was submitted successfully.</p>
-    <p>You can track its status from your Internly dashboard.</p>
-    `,
-  );
+  return emailCard({
+    heading: `Hi ${escapeHtml(data.studentName)},`,
+    body: `Your application for ${escapeHtml(data.internshipTitle)} at ${escapeHtml(data.companyName)} was submitted successfully. You can track its status in Internly.`,
+    extra: emailButton(
+      page(`/student/applications/${data.applicationId}`),
+      'View my application',
+    ),
+    footer: ACCOUNT,
+  });
 }
 
 export function applicationStatusUpdatedTemplate(
   data: ApplicationStatusUpdatedEmailData,
 ): string {
-  return baseLayout(
-    'Application Status Updated',
-    `
-    <p>Hi ${escapeHtml(data.studentName)},</p>
-    <p>The status of your application for <strong>${escapeHtml(data.internshipTitle)}</strong>
-       at <strong>${escapeHtml(data.companyName)}</strong> changed to
-       <strong>${escapeHtml(data.newStatus)}</strong>.</p>
-    ${data.note ? `<p><em>Recruiter note: ${escapeHtml(data.note)}</em></p>` : ''}
-    `,
-  );
+  return emailCard({
+    heading: `Hi ${escapeHtml(data.studentName)},`,
+    body: `The status of your application for ${escapeHtml(data.internshipTitle)} at ${escapeHtml(data.companyName)} changed to ${escapeHtml(statusName(data.newStatus))}.`,
+    extra: [
+      data.reason && emailNote('Reason', REJECTION_REASONS[data.reason]),
+      data.note &&
+        emailNote('Recruiter note', escapeHtml(data.note), 'white-space:pre-line;'),
+    ]
+      .filter(Boolean)
+      .join(''),
+    footer: ACCOUNT,
+  });
 }
 
 export function internshipMatchTemplate(data: InternshipMatchEmailData): string {
-  const [website] = allowedOrigins(process.env.FRONTEND_URL);
   const deadline = data.deadline.toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
     timeZone: 'Asia/Dhaka',
   });
-  return baseLayout(
-    'New Internship Matches Your Search',
-    `
-    <p>Hi ${escapeHtml(data.studentName)},</p>
-    <p><strong>${escapeHtml(data.internshipTitle)}</strong>
-       at <strong>${escapeHtml(data.companyName)}</strong> matches your saved search
-       "${escapeHtml(data.searchName)}". You can apply until ${deadline}.</p>
-    <p><a href="${escapeHtml(`${website}/internships/${data.internshipId}`)}">View internship</a></p>
-    `,
-    'You are receiving this email because alerts are on for this search. You can turn them off in Alert preferences.',
-  );
+  return emailCard({
+    heading: `Hi ${escapeHtml(data.studentName)},`,
+    body: `${escapeHtml(data.internshipTitle)} at ${escapeHtml(data.companyName)} matches your saved search "${escapeHtml(data.searchName)}". You can apply until ${deadline}.`,
+    extra: emailButton(page(`/internships/${data.internshipId}`), 'View internship'),
+    footer:
+      'You are receiving this email because alerts are on for this search. You can turn them off in Alert preferences.',
+  });
 }

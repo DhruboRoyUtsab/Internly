@@ -366,7 +366,7 @@ describe('From posting an internship to an offer (e2e)', () => {
     expect(unread.data).toEqual({ unreadCount: 7 });
     // Emails are sent after the response, so give them a moment.
     await vi.waitFor(() => {
-      expect(app.mails.filter((mail) => mail.html.includes('OFFERED'))).toHaveLength(1);
+      expect(app.mails.filter((mail) => mail.html.includes('changed to Offered.'))).toHaveLength(1);
     });
     expect(
       (await app.call('get', `/applications/${applicationId}`, { token: otherStudent.accessToken }))
