@@ -90,7 +90,11 @@ export class StripeService {
       this.configService.get<string>('STRIPE_WEBHOOK_SECRET') ?? 'whsec_placeholder';
 
     if (this.isMock || !this.stripe) {
-      // Demo mode only: there is no real Stripe account, so accept unsigned JSON.
+      // Demo mode has no real Stripe account, so unsigned JSON is accepted for local tries.
+      // Not in production: anyone could then give or end Premium for any user.
+      if (process.env.NODE_ENV === 'production') {
+        throw new BadRequestException('Webhooks are disabled in demo mode.');
+      }
       try {
         const json = typeof payload === 'string' ? JSON.parse(payload) : JSON.parse(payload.toString('utf-8'));
         return json as Stripe.Event;
@@ -118,6 +122,34 @@ export class StripeService {
     }
   }
 
+  /** The Stripe payment behind an invoice or a finished checkout, or null if there is none. */
+  async findPaymentIntent(params: {
+    invoiceId?: string | null;
+    checkoutSessionId?: string | null;
+  }): Promise<string | null> {
+    if (!this.stripe) return null;
+    const idOf = (value: string | { id: string } | null | undefined) =>
+      (typeof value === 'string' ? value : value?.id) ?? null;
+
+    try {
+      let { invoiceId } = params;
+      if (!invoiceId && params.checkoutSessionId) {
+        const session = await this.stripe.checkout.sessions.retrieve(params.checkoutSessionId);
+        invoiceId = idOf(session.invoice as string | { id: string } | null);
+      }
+      if (!invoiceId) return null;
+
+      const { data } = await this.stripe.invoicePayments.list({
+        invoice: invoiceId,
+        status: 'paid',
+      });
+      return idOf(data.find(({ payment }) => payment.payment_intent)?.payment.payment_intent);
+    } catch (err: any) {
+      this.logger.error(`Stripe payment lookup error: ${err.message}`);
+      throw new BadRequestException(`Stripe error: ${err.message}`);
+    }
+  }
+
   async processRefund(params: {
     paymentIntentId: string;
     amount?: number;
@@ -135,7 +167,9 @@ export class StripeService {
       const refund = await this.stripe.refunds.create({
         payment_intent: params.paymentIntentId,
         amount: params.amount ? Math.round(params.amount * 100) : undefined,
-        reason: (params.reason as any) || 'requested_by_customer',
+        // Stripe accepts only a few fixed reasons here, so the admin's words go in metadata.
+        reason: 'requested_by_customer',
+        metadata: params.reason ? { reason: params.reason.slice(0, 500) } : undefined,
       });
 
       return {

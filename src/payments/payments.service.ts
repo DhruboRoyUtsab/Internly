@@ -3,22 +3,25 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, In } from 'typeorm';
 import { Payment } from './entities/payment.entity.js';
 import { StripeEvent } from './entities/stripe-event.entity.js';
 import { Subscription } from '../subscriptions/entities/subscription.entity.js';
 import { PremiumPlan } from '../subscriptions/entities/premium-plan.entity.js';
 import { User } from '../users/entities/user.entity.js';
 import { StripeService } from './stripe.service.js';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { PaymentStatus } from '../common/enums/payment-status.enum.js';
 import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto.js';
 import { QueryPaymentsDto } from './dto/query-payments.dto.js';
 import { RefundPaymentDto } from './dto/refund-payment.dto.js';
+import { allowedOrigins } from '../common/utils/http-config.js';
 import Stripe from 'stripe';
 
 /**
@@ -50,6 +53,7 @@ export class PaymentsService {
     private readonly stripeService: StripeService,
     private readonly auditLogsService: AuditLogsService,
     private readonly dataSource: DataSource,
+    private readonly subscriptionsService: SubscriptionsService,
   ) {}
 
   /**
@@ -76,8 +80,21 @@ export class PaymentsService {
       throw new NotFoundException(`Active premium plan with ID "${dto.planId}" not found.`);
     }
 
-    const successUrl = dto.successUrl ?? 'http://localhost:5173/payment/success';
-    const cancelUrl = dto.cancelUrl ?? 'http://localhost:5173/payment/cancel';
+    const existing = await this.subscriptionRepository.findOne({
+      where: { userId },
+      order: { createdAt: 'DESC' },
+    });
+    const stillRunning =
+      existing?.status === SubscriptionStatus.PAST_DUE ||
+      (existing?.status === SubscriptionStatus.ACTIVE &&
+        (!existing.currentPeriodEnd || existing.currentPeriodEnd > new Date()));
+    if (stillRunning) {
+      throw new ConflictException('You already have an active Premium subscription.');
+    }
+
+    const [website] = allowedOrigins(process.env.FRONTEND_URL);
+    const successUrl = dto.successUrl ?? `${website}/payment/success`;
+    const cancelUrl = dto.cancelUrl ?? `${website}/payment/cancel`;
 
     return await this.stripeService.createCheckoutSession({
       userId: user.id,
@@ -176,6 +193,7 @@ export class PaymentsService {
         subscription.currentPeriodEnd = periodEnd;
         subscription.cancelAtPeriodEnd = false;
         subscription.canceledAt = null;
+        subscription.endedAt = null;
       }
 
       subscription = await queryRunner.manager.save(subscription);
@@ -368,6 +386,7 @@ export class PaymentsService {
       subscription.currentPeriodEnd = periodEnd;
       subscription.cancelAtPeriodEnd = false;
       subscription.canceledAt = null;
+      subscription.endedAt = null;
     }
 
     subscription = await queryRunner.manager.save(subscription);
@@ -380,6 +399,8 @@ export class PaymentsService {
       currency: plan ? plan.currency : 'USD',
       status: PaymentStatus.SUCCEEDED,
       stripePaymentIntentId: (session.payment_intent as string) ?? null,
+      // payment_intent is null for subscriptions. A refund finds it through the invoice.
+      stripeInvoiceId: (session.invoice as string) ?? null,
       stripeCheckoutSessionId: session.id,
       paymentMethod: 'card',
     });
@@ -583,6 +604,18 @@ export class PaymentsService {
       throw new BadRequestException(`Refund amount must be between 0.01 and ${remaining.toFixed(2)}`);
     }
 
+    if (!payment.stripePaymentIntentId && !this.stripeService.isDemoMode) {
+      payment.stripePaymentIntentId = await this.stripeService.findPaymentIntent({
+        invoiceId: payment.stripeInvoiceId,
+        checkoutSessionId: payment.stripeCheckoutSessionId,
+      });
+      if (!payment.stripePaymentIntentId) {
+        throw new BadRequestException(
+          'Stripe has no payment for this record, so nothing was refunded.',
+        );
+      }
+    }
+
     // Call Stripe to process the refund
     if (payment.stripePaymentIntentId) {
       await this.stripeService.processRefund({
@@ -611,9 +644,46 @@ export class PaymentsService {
       entityName: 'Payment',
       entityId: payment.id,
       oldValues: { status: oldStatus, refundedAmount: alreadyRefunded },
-      newValues: { status: savedPayment.status, refundedAmount: refundAmount, reason: dto.reason },
+      newValues: { status: savedPayment.status, refundedAmount: totalRefunded, reason: dto.reason },
     });
 
+    if (isFullRefund) await this.endRefundedSubscription(payment, adminId, adminEmail);
+
     return savedPayment;
+  }
+
+  /**
+   * A full refund ends Premium at once, here and in Stripe. Not when a later payment still
+   * covers the current period: then an old month was refunded.
+   */
+  private async endRefundedSubscription(
+    payment: Payment,
+    adminId: string,
+    adminEmail?: string,
+  ): Promise<void> {
+    const { subscription } = payment;
+    if (
+      !subscription ||
+      subscription.status === SubscriptionStatus.CANCELED ||
+      subscription.status === SubscriptionStatus.EXPIRED
+    ) {
+      return;
+    }
+    const paid = await this.paymentRepository.find({
+      where: {
+        subscriptionId: subscription.id,
+        status: In([PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED]),
+      },
+    });
+    if (paid.some((other) => other.createdAt > payment.createdAt)) return;
+
+    try {
+      await this.subscriptionsService.cancelAdmin(subscription.id, adminId, adminEmail);
+    } catch (err: any) {
+      this.logger.error(`Refunded payment ${payment.id}, but cancelling failed: ${err.message}`);
+      throw new BadRequestException(
+        'The payment was refunded, but the subscription could not be cancelled. Cancel it under Subscriptions.',
+      );
+    }
   }
 }

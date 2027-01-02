@@ -26,7 +26,6 @@
     "backfill:student-profiles": "node --env-file=.env scripts/backfill-student-profiles.mjs"
   },
   "dependencies": {
-    "@nestjs-modules/mailer": "^4.0.0",
     "@nestjs/common": "^12.4.2",
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.4.2",
@@ -41,6 +40,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "dotenv": "^18.0.10",
+    "helmet": "^9.0.0",
     "nodemailer": "^10.5.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",

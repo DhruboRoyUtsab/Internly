@@ -35,7 +35,7 @@ cp .env.example .env   # then edit the values
 |---|---|
 | `PORT` | HTTP port (default `3000`) |
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection. Create the database first. |
-| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing secrets. Use long random values. |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Token signing secrets: two different values, each from `openssl rand -hex 32`. In production and Docker the app does not start with short or equal ones. |
 | `JWT_ACCESS_EXPIRES`, `JWT_REFRESH_EXPIRES` | Token lifetimes (e.g. `15m`, `7d`) |
 | `FRONTEND_URL` | Browser origins allowed by CORS, separated by commas (default `http://localhost:3001`). Links in emails use the first one. |
 | `TRUST_PROXY` | Proxies whose `X-Forwarded-For` header is believed (default `loopback`). Rate limits need it to see the real client address. |
@@ -44,7 +44,7 @@ cp .env.example .env   # then edit the values
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME` | Credentials for the admin seed script |
 
-The currency comes from the subscription plan. The checkout success URL comes from the request body and defaults to `http://localhost:5173/payment/success`. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
+The currency comes from the subscription plan. After checkout, students return to `/payment/success` or `/payment/cancel` on the first address in `FRONTEND_URL`, unless the request body has other URLs. `PAYMENT_MODE` and `STRIPE_CURRENCY` in `.env.example` are not read by the app.
 
 ### Run
 
@@ -114,6 +114,8 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
   - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated $4.99 payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
+  - In demo mode, `POST /webhooks/stripe` accepts unsigned events for local tries, and refuses all of them in production and Docker.
+  - A full refund (`POST /admin/payments/:id/refund`) ends Premium at once, also in Stripe. A partial refund does not, and neither does refunding an older month when a later payment covers the current period.
 
 ## API overview
 
@@ -144,8 +146,13 @@ The bearer token is optional, but a token that is sent and invalid returns `401`
 |---|---|---|
 | Auth | `/auth/register/student`, `/auth/register/recruiter`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/change-password` | Anyone |
 | Current user | `GET /users/me` | Signed in |
-| Internships | `/internships` (list, get, create, update, delete). `PATCH` accepts `status: INACTIVE` to close one. | Recruiter (own) / admin |
+| Internships | `POST /internships`, `GET/PATCH/DELETE /internships/:id`. `PATCH` accepts `status: INACTIVE` to close one. | Recruiter (own) / admin |
+| My internships | `GET /internships/mine` with `page`, `limit`, `search`, `status`, `workMode`, `visibility`, `sortBy`. Each has `applicantCount`; `meta.summary` has `all`, `open`, `closed`, `applicants`. | Recruiter |
+| All internships | `GET /internships`, same query and answer as above, for every recruiter | Admin |
+| Recruiter dashboard | `GET /recruiters/dashboard`: open, closed, applicants, waiting, applications per week and by status | Recruiter |
 | Recruiter profile | `GET/PATCH /recruiters/profile/:userId` | That recruiter / admin |
+| Recruiter photo | `POST /recruiters/profile/:userId/image` (form field `image`, JPG or PNG up to 2 MB), `DELETE` the same path | That recruiter / admin |
+| Photo file | `GET /public/recruiter-images/:imageId`. An uploaded photo's `ImageURL` is this path. | Anyone |
 | Student profile | `POST /student-profile`, `GET /student-profile/me`, `GET/PATCH/PUT /student-profile/:id` | Owning student / admin. A recruiter can `GET` a profile if that student applied to one of their internships. |
 | Student profile admin | `GET /student-profile`, `DELETE /student-profile/:id`, `DELETE /student-profile/soft/:id` | Admin |
 | Student verification | `POST /student-verification`, `GET /student-verification/me`, `GET /student-verification/:id`, `GET /student-verification/:id/document`, `GET /student-verification/user/:userId` | Owning student / admin |
@@ -169,6 +176,8 @@ See Swagger UI for request bodies and response shapes.
 ### Notes
 
 - Premium-only (`PREMIUM_EXCLUSIVE`) internships can be applied to only by students with active Premium.
+- `GET /recommendations` compares the skills in the student's profile with the skills of open internships they have not applied to. `matchScore` is the share of the listed skills the student has. `needsSkills` is `true` when the profile has no skills yet.
+- `GET /internships/:id/insights` counts the real applications. Universities and skills are shown only when at least 5 applicants filled them in, and never for a group of one.
 - Malformed ids in route parameters return `400`, not `500`.
 - When creating a student profile or verification request, `userId` is optional for students (it defaults to the logged-in student; another user's id is rejected) and required for admins.
 

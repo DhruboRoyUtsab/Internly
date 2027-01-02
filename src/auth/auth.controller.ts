@@ -1,5 +1,6 @@
 import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service.js';
 import { RegisterStudentDto } from './dto/register-student.dto.js';
 import { Users } from '../users/entity/user.entity.js';
@@ -12,7 +13,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
-import { LimitAttempts, LimitEmails } from './auth-throttle.js';
+import { LimitAttempts, LimitEmails, LimitPasswordChecks } from './auth-throttle.js';
 import type { AuthenticatedRequest } from './jwtStrategy.strategy.js';
 
 @ApiTags('Auth')
@@ -88,7 +89,8 @@ export class AuthController {
 
   @ApiOperation({ summary: 'Change password (requires login)' })
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
+  @LimitPasswordChecks()
   @Post('change-password')
   changePassword(
     @Body() change: ChangePasswordDto,

@@ -43,6 +43,19 @@ const tooMany = ApiTooManyRequestsResponse({
 export const LimitAttempts = () =>
   applyDecorators(UseGuards(ThrottlerGuard), tooMany);
 
+/**
+ * For signed-in routes that ask for the password: 5 tries a minute per user, so a stolen
+ * session cannot be used to guess it. Needs `UseGuards(JwtAuthGuard, ThrottlerGuard)` in
+ * that order, because JwtAuthGuard finds the user.
+ */
+export const LimitPasswordChecks = () =>
+  applyDecorators(
+    Throttle({
+      account: { limit: 5, ttl: MINUTE, getTracker: (req) => String(req.user.id) },
+    }),
+    tooMany,
+  );
+
 /** For routes that send an email: 3 per address every 15 minutes, whoever asks. */
 export const LimitEmails = () =>
   applyDecorators(

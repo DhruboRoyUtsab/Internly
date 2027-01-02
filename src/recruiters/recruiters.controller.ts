@@ -1,15 +1,21 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   NotFoundException,
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { MAX_IMAGE_BYTES } from './profile-image.js';
 import { RecruitersService } from './recruiters.service.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
@@ -57,5 +63,31 @@ export class RecruitersController {
   ): Promise<RecruiterProfileEntities | null> {
     this.assertOwnerOrAdmin(user, id);
     return await this.recruitersService.updateRecruiterProfile(id, dto);
+  }
+
+  @ApiOperation({ summary: 'Upload a profile photo (JPG or PNG up to 2 MB)' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: { type: 'object', properties: { image: { type: 'string', format: 'binary' } } },
+  })
+  @UseInterceptors(FileInterceptor('image', { limits: { fileSize: MAX_IMAGE_BYTES, files: 1 } }))
+  @Post(':id/image')
+  async uploadImage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file?: { buffer: Buffer },
+  ) {
+    this.assertOwnerOrAdmin(user, id);
+    return this.recruitersService.saveImage(id, file);
+  }
+
+  @ApiOperation({ summary: 'Remove the profile photo' })
+  @Delete(':id/image')
+  async removeImage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    this.assertOwnerOrAdmin(user, id);
+    return this.recruitersService.removeImage(id);
   }
 }
