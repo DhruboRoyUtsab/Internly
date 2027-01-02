@@ -41,6 +41,16 @@ describe('Application (e2e)', () => {
     );
   });
 
+  it('sends security headers and does not name its framework', async () => {
+    const { headers } = await app.call('get', '/');
+    expect(headers).toMatchObject({
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'SAMEORIGIN',
+      'content-security-policy': expect.stringContaining("default-src 'self'"),
+    });
+    expect(headers).not.toHaveProperty('x-powered-by');
+  });
+
   it('answers 400, not 500, to a malformed id', async () => {
     expect((await app.call('get', '/public/internships/not-a-uuid')).status).toBe(400);
   });

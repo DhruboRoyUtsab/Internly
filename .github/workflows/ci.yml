@@ -26,6 +26,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: No serious known vulnerabilities in the packages the app ships
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
@@ -50,7 +52,12 @@ jobs:
           repository: DhruboRoyUtsab/Internly_Frontend
           path: Internly_Frontend
           persist-credentials: false
-      - run: cp .env.example .env
+      - name: Create .env with fresh token secrets
+        run: |
+          cp .env.example .env
+          for name in JWT_ACCESS_SECRET JWT_REFRESH_SECRET; do
+            sed -i "s/^$name=.*/$name=$(openssl rand -hex 32)/" .env
+          done
       - name: Start everything and wait until it is healthy
         run: docker compose up --build --wait --wait-timeout 240
       - name: The website reaches the API, and the API the database

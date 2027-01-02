@@ -17,6 +17,18 @@ function setUp() {
 }
 
 describe('StripeService', () => {
+  it('accepts unsigned demo webhooks, but never in production', () => {
+    const demo = new StripeService({ get: () => 'sk_test_demo_mode' } as never);
+    expect(demo.constructWebhookEvent('{"id":"evt_1"}', '')).toEqual({ id: 'evt_1' });
+
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      expect(() => demo.constructWebhookEvent('{"id":"evt_1"}', '')).toThrow('disabled');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('finds the payment of an invoice', async () => {
     const { service, stripe } = setUp();
     expect(await service.findPaymentIntent({ invoiceId: 'in_9' })).toBe('pi_1');

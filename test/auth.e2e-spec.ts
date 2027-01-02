@@ -87,6 +87,34 @@ describe('Accounts and sessions (e2e)', () => {
     expect((await app.login(account.email, 'N3wPassword')).status).toBe(201);
   });
 
+  it('does not reveal through the resend form which emails have an account', async () => {
+    const verified = await app.createAccount('student');
+    const resend = (email: string) =>
+      app.call('post', '/auth/resend-verification', { body: { email } });
+    expect((await resend(verified.email)).body).toEqual(
+      (await resend('nobody@example.test')).body,
+    );
+  });
+
+  it('limits password guesses with a stolen session, per user and not per address', async () => {
+    const guess = async ({ accessToken }: Account) =>
+      (
+        await app.call('post', '/auth/change-password', {
+          token: accessToken,
+          body: { currentPassword: 'Wr0ngPass1', newPassword: 'N3wPassword' },
+        })
+      ).status;
+
+    const victim = await app.createAccount('student');
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) statuses.push(await guess(victim));
+    expect(statuses).toEqual([400, 400, 400, 400, 400, 429]);
+    expect(await guess(await app.createAccount('student'))).toBe(400);
+
+    const anonymous = await app.call('post', '/auth/change-password', { body: {} });
+    expect(anonymous.status).toBe(401);
+  });
+
   it('blocks the sixth wrong password from one address, but not the owner elsewhere', async () => {
     const { email } = await app.createAccount('student');
     const attempt = () =>
