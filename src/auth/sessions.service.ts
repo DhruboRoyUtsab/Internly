@@ -1,18 +1,23 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { LessThan, Not, Repository } from 'typeorm';
+import { IsNull, LessThan, Not, Repository } from 'typeorm';
 import { Session } from './entity/session.entity.js';
+
+/** How long a replaced refresh token still works. */
+const REUSE_GRACE_MS = 60_000;
 
 @Injectable()
 export class SessionsService {
+  private readonly logger = new Logger(SessionsService.name);
+
   constructor(
     @InjectRepository(Session)
     private readonly sessionRepo: Repository<Session>,
   ) {}
 
-  async open(id: string, userId: string, expiresAt: Date): Promise<void> {
+  async open(id: string, userId: string, tokenId: string, expiresAt: Date): Promise<void> {
     await this.sessionRepo.delete({ userId, expiresAt: LessThan(new Date()) });
-    await this.sessionRepo.insert({ id, userId, expiresAt });
+    await this.sessionRepo.insert({ id, userId, tokenId, expiresAt });
   }
 
   // The app ignores `undefined` in where clauses, which would match any row, so a
@@ -23,18 +28,38 @@ export class SessionsService {
     return this.sessionRepo.existsBy({ id, userId });
   }
 
-  /** Returns false when the session was ended in the meantime. */
-  async extend(
+  /**
+   * Replaces the refresh token `from` with `to`. Returns the id of the token that works
+   * now, or null when the session has ended.
+   *
+   * An old token that comes back means that two people hold it, so the session ends for
+   * both. Except shortly after the change: a browser can send several requests with the
+   * same token at once, and those all get the new one.
+   */
+  async rotate(
     id: string | undefined,
     userId: string,
-    expiresAt: Date,
-  ): Promise<boolean> {
-    if (!id || !userId) return false;
+    { from, to, expiresAt }: { from: string | null; to: string; expiresAt: Date },
+  ): Promise<string | null> {
+    if (!id || !userId) return null;
+    // One statement, so of several requests at once only the first changes the token.
     const { affected } = await this.sessionRepo.update(
-      { id, userId },
-      { expiresAt },
+      { id, userId, tokenId: from ?? IsNull() },
+      { tokenId: to, previousTokenId: from, rotatedAt: new Date(), expiresAt },
     );
-    return affected === 1;
+    if (affected === 1) return to;
+
+    const session = await this.sessionRepo.findOneBy({ id, userId });
+    if (!session) return null;
+    const justReplaced =
+      session.previousTokenId === from &&
+      session.rotatedAt !== null &&
+      Date.now() - session.rotatedAt.getTime() < REUSE_GRACE_MS;
+    if (justReplaced) return session.tokenId;
+
+    this.logger.warn(`Old refresh token used again: ended session ${id} of user ${userId}`);
+    await this.close(id);
+    return null;
   }
 
   async close(id: string | undefined): Promise<void> {

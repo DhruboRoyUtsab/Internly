@@ -28,7 +28,7 @@ describe('AuthService', () => {
     };
     sessions = {
       open: vi.fn(),
-      extend: vi.fn().mockResolvedValue(true),
+      rotate: vi.fn(async (_sid, _userId, { to }) => to),
       close: vi.fn(),
       closeAll: vi.fn(),
     };
@@ -87,8 +87,10 @@ describe('AuthService', () => {
 
       await service.login({ email: 'a@x.test', password: 'Passw0rdX' });
 
-      const [sid, userId, expiresAt] = sessions.open.mock.calls[0];
+      const [sid, userId, tokenId, expiresAt] = sessions.open.mock.calls[0];
       expect(userId).toBe('u1');
+      // Only the refresh token has an id of its own.
+      expect(jwtService.sign.mock.calls.map((call: any) => call[1].jwtid)).toEqual([undefined, tokenId]);
       expect(expiresAt).toEqual(new Date(2_000_000_000_000));
       expect(jwtService.sign.mock.calls.map((call: any) => call[0].sid)).toEqual([sid, sid]);
     });
@@ -104,7 +106,7 @@ describe('AuthService', () => {
     it('rejects a session that was ended', async () => {
       jwtService.verify.mockReturnValue({ id: 'u1', email: 'a@x.test', sid: 's1' });
       userRepo.findOneBy.mockResolvedValue({ id: 'u1', status: 'ACTIVE' });
-      sessions.extend.mockResolvedValue(false);
+      sessions.rotate.mockResolvedValue(null);
       await expect(service.refreshToken({ refreshToken: 'r' })).rejects.toThrow(
         UnauthorizedException,
       );
@@ -115,7 +117,7 @@ describe('AuthService', () => {
       await expect(service.refreshToken({ refreshToken: 'r' })).rejects.toThrow(
         UnauthorizedException,
       );
-      expect(sessions.extend).not.toHaveBeenCalled();
+      expect(sessions.rotate).not.toHaveBeenCalled();
     });
   });
 
@@ -242,7 +244,8 @@ describe('SessionsService', () => {
     const service = new SessionsService(repo as any);
 
     await expect(service.isActive(undefined, 'u1')).resolves.toBe(false);
-    await expect(service.extend(undefined, 'u1', new Date())).resolves.toBe(false);
+    const change = { from: null, to: 't1', expiresAt: new Date() };
+    await expect(service.rotate(undefined, 'u1', change)).resolves.toBeNull();
     await service.close(undefined);
     await service.closeAll(undefined as any);
 

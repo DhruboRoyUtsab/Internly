@@ -1,3 +1,4 @@
+import { JwtService } from '@nestjs/jwt';
 import { startApp } from './support/app.js';
 import type { Account, TestApp } from './support/app.js';
 
@@ -76,6 +77,48 @@ describe('Accounts and sessions (e2e)', () => {
     expect((await me(laptop)).status).toBe(200);
   });
 
+  const refresh = (refreshToken: string) =>
+    app.call('post', '/auth/refresh', { body: { refreshToken } });
+
+  it('ends the session when an old refresh token comes back', async () => {
+    const account = await app.createAccount('student');
+    const laptop = (await app.login(account.email)).data;
+    const renewed = (await refresh(account.refreshToken)).data;
+    await app.dataSource.query(
+      `UPDATE sessions SET rotated_at = rotated_at - interval '2 minutes' WHERE user_id = $1`,
+      [account.id],
+    );
+
+    expect((await refresh(account.refreshToken)).status).toBe(401);
+    // Nobody can tell which of the two is the thief, so the newer token ends as well.
+    expect((await refresh(renewed.refreshToken)).status).toBe(401);
+    expect((await me(renewed)).status).toBe(401);
+    expect((await me(laptop)).status).toBe(200);
+  });
+
+  it('accepts several requests with the same refresh token at once', async () => {
+    const { refreshToken } = await app.createAccount('student');
+    const answers = await Promise.all([1, 2, 3, 4].map(() => refresh(refreshToken)));
+    expect(answers.map(({ status }) => status)).toEqual([201, 201, 201, 201]);
+    // Whichever answer the browser keeps, it works.
+    for (const { data } of answers) {
+      expect((await me(data)).status).toBe(200);
+      expect((await refresh(data.refreshToken)).status).toBe(201);
+    }
+  });
+
+  it('keeps people signed in whose token is from before tokens worked once', async () => {
+    const { id, email, refreshToken } = await app.createAccount('student');
+    const jwt = new JwtService({});
+    const { sid } = jwt.decode<{ sid: string }>(refreshToken);
+    await app.dataSource.query('UPDATE sessions SET token_id = NULL WHERE id = $1', [sid]);
+    const old = jwt.sign({ id, email, sid }, { secret: 'e2e-refresh', expiresIn: '1h' });
+
+    const { status, data } = await refresh(old);
+    expect(status).toBe(201);
+    expect((await refresh(data.refreshToken)).status).toBe(201);
+  });
+
   it('signs out the other devices when the password changes', async () => {
     const here = await app.createAccount('student');
     const elsewhere = (await app.login(here.email)).data;
@@ -135,6 +178,22 @@ describe('Accounts and sessions (e2e)', () => {
 
     const anonymous = await app.call('post', '/auth/change-password', { body: {} });
     expect(anonymous.status).toBe(401);
+  });
+
+  it('limits all requests of a guest address, and counts signed-in users one by one', async () => {
+    const { accessToken } = await app.createAccount('student');
+    const from = '203.0.113.50';
+    const get = async (token?: string) => (await app.call('get', '/', { from, token })).status;
+
+    const statuses: number[] = [];
+    for (let i = 0; i < 301; i++) statuses.push(await get());
+    expect(statuses.slice(0, 300).every((status) => status === 200)).toBe(true);
+    expect(statuses[300]).toBe(429);
+    // Across routes, and a made-up token does not help.
+    expect((await app.call('get', '/public/internships', { from })).status).toBe(429);
+    expect(await get('made.up.token')).toBe(429);
+    expect(await get(accessToken)).toBe(200);
+    expect((await app.call('post', '/webhooks/stripe', { from, body: {} })).status).not.toBe(429);
   });
 
   it('blocks the sixth wrong password from one address, but not the owner elsewhere', async () => {

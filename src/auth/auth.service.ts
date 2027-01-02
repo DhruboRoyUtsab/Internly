@@ -180,8 +180,9 @@ export class AuthService {
     }
 
     const sid = randomUUID();
-    const { tokens, expiresAt } = this.issueToken(user, sid);
-    await this.sessions.open(sid, user.id, expiresAt);
+    const tokenId = randomUUID();
+    const { tokens, expiresAt } = this.issueToken(user, sid, tokenId);
+    await this.sessions.open(sid, user.id, tokenId, expiresAt);
     return tokens;
   }
 
@@ -210,11 +211,19 @@ export class AuthService {
       throw new ForbiddenException(SUSPENDED_MESSAGE);
     }
 
-    const { tokens, expiresAt } = this.issueToken(user, payload.sid);
-    if (!(await this.sessions.extend(payload.sid, user.id, expiresAt))) {
+    const next = randomUUID();
+    const { tokens, expiresAt } = this.issueToken(user, payload.sid, next);
+    const current = await this.sessions.rotate(payload.sid, user.id, {
+      // Missing in tokens issued before each one worked only once.
+      from: payload.jti ?? null,
+      to: next,
+      expiresAt,
+    });
+    if (!current) {
       throw new UnauthorizedException('This session has ended. Please log in again');
     }
-    return tokens;
+    // Another request with the same token was first: hand out the token that one got.
+    return current === next ? tokens : this.issueToken(user, payload.sid, current).tokens;
   }
 
   /**
@@ -395,6 +404,7 @@ export class AuthService {
   private issueToken(
     user: Users,
     sid: string,
+    tokenId: string,
   ): {
     tokens: { accessToken: string; refreshToken: string };
     expiresAt: Date;
@@ -409,6 +419,7 @@ export class AuthService {
     const refreshToken = this.jwtService.sign(payload, {
       secret: REFRESH_TOKEN_SECRET,
       expiresIn: REFRESH_TOKEN_EXPIRES,
+      jwtid: tokenId,
     });
 
     const { exp } = this.jwtService.decode<{ exp: number }>(refreshToken);
