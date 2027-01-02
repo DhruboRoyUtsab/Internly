@@ -327,8 +327,15 @@ export class AuthService {
       },
     );
 
-    const { subject, html } = verifyAccountEmail(user.fullName, token);
-    await this.mailService.send(user.email, subject, html);
+    try {
+      const { subject, html } = verifyAccountEmail(user.fullName, token);
+      await this.mailService.send(user.email, subject, html);
+    } catch (error) {
+      // An error here would reveal that the email has an account.
+      this.logger.warn(
+        `Verification email to ${user.email} failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
 
     return 'If that email exists, a verification token has been sent';
   }

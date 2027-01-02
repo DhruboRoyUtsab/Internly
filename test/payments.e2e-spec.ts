@@ -25,7 +25,7 @@ describe('Refunds (e2e)', () => {
 
   let events = 0;
   /** What Stripe reports about a renewal. Demo mode takes it unsigned in tests. */
-  const invoice = async (token: string, type: string) => {
+  const invoice = async (token: string, type: string, id = `in_${events + 1}`) => {
     const { stripeSubscriptionId } = (await subscription(token)).subscription;
     const sent = await app.call('post', '/webhooks/stripe', {
       body: {
@@ -33,7 +33,7 @@ describe('Refunds (e2e)', () => {
         type,
         data: {
           object: {
-            id: `in_${events}`,
+            id,
             billing_reason: 'subscription_cycle',
             amount_paid: 499,
             amount_due: 499,
@@ -64,6 +64,106 @@ describe('Refunds (e2e)', () => {
     await invoice(token, 'invoice.payment_succeeded');
     const later = Date.parse((await subscription(token)).subscription.currentPeriodEnd);
     expect(later - end).toBeGreaterThan(27 * 86_400_000);
+  });
+
+  it('ignores a late "payment failed" about an invoice that is paid', async () => {
+    const { token } = await subscribe();
+    await invoice(token, 'invoice.payment_succeeded', 'in_paid');
+    await invoice(token, 'invoice.payment_failed', 'in_paid');
+    expect((await subscription(token)).entitlement.isPremium).toBe(true);
+  });
+
+  it('keeps Premium on while Stripe is charging a renewal', async () => {
+    const student = await app.createAccount('student');
+    const token = student.accessToken;
+    await pay(token);
+    const ended = async (ago: string, stripeId: string) => {
+      await app.dataSource.query(
+        `UPDATE subscriptions SET current_period_end = now() - $1::interval,
+          stripe_subscription_id = $2 WHERE user_id = $3`,
+        [ago, stripeId, student.id],
+      );
+      return (await subscription(token)).entitlement.isPremium;
+    };
+    expect(await ended('2 days', 'sub_late')).toBe(false);
+    expect(await ended('1 hour', 'sub_demo_late')).toBe(false);
+    expect(await ended('1 hour', 'sub_late')).toBe(true);
+    expect((await pay(token)).status).toBe(409);
+
+    // The new month starts when the last one ended, not when the charge went through.
+    const before = Date.parse((await subscription(token)).subscription.currentPeriodEnd);
+    await invoice(token, 'invoice.payment_succeeded');
+    const after = Date.parse((await subscription(token)).subscription.currentPeriodEnd);
+    const expected = new Date(before);
+    expected.setMonth(expected.getMonth() + 1);
+    expect(after).toBe(expected.getTime());
+  });
+
+  it('records what Stripe charged, not the price of today', async () => {
+    const { id, accessToken: token } = await app.createAccount('student');
+    const [plan] = (await app.call('get', '/subscription-plans')).data;
+    const sent = await app.call('post', '/webhooks/stripe', {
+      body: {
+        id: 'evt_old_price',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_old_price',
+            subscription: 'sub_old_price',
+            metadata: { userId: id, planId: plan.id },
+            amount_total: 250,
+            currency: 'eur',
+          },
+        },
+      },
+    });
+    expect(sent.status).toBe(200);
+    const [payment] = (await app.call('get', '/payments/history', { token })).data;
+    expect(payment).toMatchObject({ amount: '2.50', currency: 'EUR' });
+  });
+
+  it('stops charging students whose account an admin closes', async () => {
+    const { StripeService } = await import('../src/payments/stripe.service.js');
+    const cancel = vi.spyOn(StripeService.prototype, 'cancelSubscription');
+    type Request = ['patch' | 'delete', string, object?];
+    const close: Record<string, (id: string) => Request> = {
+      suspend: (id: string) => ['patch', `/admin/users/${id}/suspend`],
+      role: (id: string) => ['patch', `/admin/users/${id}/role`, { role: 'RECRUITER' }],
+      hide: (id: string) => ['delete', `/users/soft/${id}`],
+      erase: (id: string) => ['delete', `/users/${id}`],
+    };
+    for (const [how, request] of Object.entries(close)) {
+      const { id, accessToken } = await app.createAccount('student');
+      await pay(accessToken);
+      await app.dataSource.query(
+        'UPDATE subscriptions SET stripe_subscription_id = $1 WHERE user_id = $2',
+        [`sub_${how}`, id],
+      );
+      const [method, path, body] = request(id);
+      const done = await app.call(method, path, { token: admin.accessToken, body });
+      expect([how, done.status]).toEqual([how, 200]);
+      // The paid time stays, unless the whole account is erased.
+      expect(cancel).toHaveBeenLastCalledWith(`sub_${how}`, how !== 'erase');
+    }
+    cancel.mockRestore();
+  });
+
+  it('refuses plans the table or the website cannot hold', async () => {
+    const token = admin.accessToken;
+    const [plan] = (await app.call('get', '/subscription-plans')).data;
+    for (const body of [
+      { name: null },
+      { name: '   ' },
+      { name: 'x'.repeat(101) },
+      { price: null },
+      { price: 1e9 },
+      { currency: null },
+      { currency: 'ZZZ' },
+      { isActive: null },
+    ]) {
+      const { status } = await app.call('patch', `/subscription-plans/${plan.id}`, { token, body });
+      expect([body, status]).toEqual([body, 400]);
+    }
   });
 
   it('lets a student cancel after a failed renewal, and then subscribe again', async () => {

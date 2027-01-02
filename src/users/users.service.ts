@@ -3,6 +3,7 @@ import { Users } from './entity/user.entity.js';
 import { Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { actorOf } from '../audit-logs/actor.js';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
@@ -11,6 +12,7 @@ export class UsersService {
   constructor(
     @InjectRepository(Users) private readonly userRepo: Repository<Users>,
     private readonly auditLogs: AuditLogsService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   async getUserById(id: string): Promise<Users> {
@@ -25,6 +27,8 @@ export class UsersService {
   async deleteUser(id: string, admin: AuthenticatedUser): Promise<string> {
     this.assertNotSelf(id, admin);
     const user = await this.userRepo.findOne({ where: { id }, withDeleted: true });
+    // First, because the subscription is erased with the user.
+    if (user) await this.subscriptions.stopBilling(id, admin, { now: true });
     const res = (await this.userRepo.delete(id)).affected;
 
     if (user && res != null && res > 0) {
@@ -41,6 +45,7 @@ export class UsersService {
 
     if (user && res != null && res > 0) {
       await this.logRemoval(admin, 'USER_HIDDEN', user);
+      await this.subscriptions.stopBillingAfterChange(id, admin);
       return `User deleted Successfully id ${id}`;
     }
     throw new NotFoundException('User not found');

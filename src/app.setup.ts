@@ -2,6 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter.js';
+import { NoNullCharactersPipe } from './common/pipes/no-null-characters.pipe.js';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor.js';
 import { allowedOrigins, trustedProxy } from './common/utils/http-config.js';
 
@@ -18,6 +19,7 @@ export function configureApp(app: NestExpressApplication): void {
   app.set('trust proxy', trustedProxy(process.env.TRUST_PROXY));
 
   app.useGlobalPipes(
+    new NoNullCharactersPipe(),
     new ValidationPipe({
       transform: true,
       whitelist: true,

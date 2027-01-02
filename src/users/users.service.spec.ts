@@ -10,6 +10,7 @@ describe('UsersService', () => {
   let service: UsersService;
   let userRepo: any;
   let auditLogs: any;
+  let subscriptions: any;
 
   beforeEach(() => {
     userRepo = {
@@ -19,13 +20,20 @@ describe('UsersService', () => {
       softDelete: vi.fn().mockResolvedValue({ affected: 1 }),
     };
     auditLogs = { log: vi.fn() };
-    service = new UsersService(userRepo, auditLogs);
+    subscriptions = { stopBilling: vi.fn(), stopBillingAfterChange: vi.fn() };
+    service = new UsersService(userRepo, auditLogs, subscriptions);
   });
 
   it('answers 404 for an unknown user', async () => {
     expect(await service.getUserById('user-1')).toBe(user);
     userRepo.findOneBy.mockResolvedValue(null);
     await expect(service.getUserById('nope')).rejects.toThrow(NotFoundException);
+  });
+
+  it('does not erase a user whose subscription would go on charging', async () => {
+    subscriptions.stopBilling.mockRejectedValue(new BadRequestException('Stripe error'));
+    await expect(service.deleteUser('user-1', admin)).rejects.toThrow('Stripe error');
+    expect(userRepo.delete).not.toHaveBeenCalled();
   });
 
   describe.each([

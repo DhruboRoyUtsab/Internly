@@ -103,7 +103,8 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - A refresh token works once: `POST /auth/refresh` returns a new one. If an old one is used again more than a minute later, it may be stolen, so that session ends. Within that minute it still works, because a browser can send several requests at once.
 - Every signed-in user can make 300 requests per minute, and so can every address without a login. Login and registration allow 5 attempts per minute for one email and address, and 30 per address. Changing the password allows 5 attempts per minute per user. Routes that send an email allow 3 per email every 15 minutes. Beyond that they return `429`. Stripe webhooks have no limit. The counts are in memory, so they are right for one running copy of the API only; several copies would need a shared store such as Redis.
 - Suspended users (`PATCH /admin/users/:id/suspend`) cannot log in or refresh, and their existing access tokens stop working immediately.
-- Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing.
+- Changing a user's role to `RECRUITER` or `STUDENT` creates the matching profile if it is missing. Students no longer see the internships of somebody who stopped being a recruiter.
+- Suspending or hiding a student, or giving them another role, stops their subscription from renewing, also in Stripe. Erasing the account ends it at once.
 - Students must be approved through student verification before they can apply. They upload a PDF, JPG or PNG (max 5 MB) as the `document` field of a multipart form. It is stored in the database, and only that student and admins can open it.
 - Students can add a resume when they apply (PDF, max 5 MB): send the application as a multipart form with the file in the `resume` field. It is stored in the database. Only that student, the recruiter who posted the internship and admins can open it.
 - Students choose in their alert preferences what they hear about and how. `applicationUpdates` covers sent applications and status changes, `internshipAlerts` covers saved searches, and `emailEnabled` and `inAppEnabled` switch each channel. Account emails, such as verification and password reset, are always sent.
@@ -114,7 +115,7 @@ Send `Authorization: Bearer <accessToken>` from `POST /auth/login`. Roles are `S
 - Applications and saved internships include a short summary of the internship, and applicant lists include the student and the resume's name and size. Premium-only internship details are left out.
 - Suspending, reactivating, changing the role of or deleting a user, approving, rejecting or deleting a verification, and deleting a student profile are written to the audit log.
 - Admins cannot suspend, demote or delete themselves.
-- Premium is active while a student has an `ACTIVE` subscription whose period has not ended.
+- Premium is active while a student has an `ACTIVE` subscription whose period has not ended. A Stripe subscription that renews gets one day more, because Stripe charges about an hour after the period ends.
   - In demo mode, `POST /payments/demo-pay` activates it instantly with a simulated payment. The endpoint returns `403` once a real Stripe key is configured.
   - With a real Stripe key, webhooks must carry a valid `stripe-signature` and `STRIPE_WEBHOOK_SECRET` must be set. Cancelling a subscription also cancels it in Stripe.
   - In demo mode, `POST /webhooks/stripe` accepts unsigned events only when `NODE_ENV` is `development` or `test`, so never in Docker or on a server.

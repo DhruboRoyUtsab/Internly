@@ -72,7 +72,7 @@ describe('ApplicationsService', () => {
       status: 'ACTIVE',
       visibility: 'STANDARD',
       deadline: new Date(Date.now() + 86_400_000),
-      recruiter: { userId: recruiter.id, user: { status: 'ACTIVE' } },
+      recruiter: { userId: recruiter.id, user: { status: 'ACTIVE', role: UserRole.RECRUITER } },
     };
     const ids = new Map<unknown, string>([
       [Application, 'app-1'],
@@ -216,6 +216,11 @@ describe('ApplicationsService', () => {
       [
         'picks one of a suspended recruiter',
         () => (internship.recruiter.user.status = 'SUSPENDED'),
+        ConflictException,
+      ],
+      [
+        'picks one of somebody who is no longer a recruiter',
+        () => (internship.recruiter.user.role = UserRole.STUDENT),
         ConflictException,
       ],
       [

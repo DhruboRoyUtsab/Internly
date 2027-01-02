@@ -152,6 +152,25 @@ describe('Accounts and sessions (e2e)', () => {
     expect((await app.login(account.email, 'N3wPassword')).status).toBe(201);
   });
 
+  it('gives the same answer for every email while the mail server is down', async () => {
+    const email = 'waiting@example.test';
+    await app.call('post', '/auth/register/student', {
+      body: { fullName: 'Waiting', email, password: 'Str0ngPass1' },
+    });
+    const broken = vi.spyOn(app.mails, 'push').mockImplementation(() => {
+      throw new Error('Mail server is down');
+    });
+    const answers = await Promise.all(
+      [email, 'nobody@example.test'].map((to) =>
+        app.call('post', '/auth/resend-verification', { body: { email: to } }),
+      ),
+    );
+    expect(broken).toHaveBeenCalledOnce();
+    broken.mockRestore();
+    expect(answers[0].status).toBe(201);
+    expect(answers[0].body).toEqual(answers[1].body);
+  });
+
   it('does not reveal through the resend form which emails have an account', async () => {
     const verified = await app.createAccount('student');
     const resend = (email: string) =>

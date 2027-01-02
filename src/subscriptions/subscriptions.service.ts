@@ -1,10 +1,11 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, MoreThan } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Subscription } from './entities/subscription.entity.js';
 import { PremiumPlan } from './entities/premium-plan.entity.js';
 import { Payment } from '../payments/entities/payment.entity.js';
@@ -12,6 +13,9 @@ import { SubscriptionStatus } from '../common/enums/subscription-status.enum.js'
 import { PaymentStatus } from '../common/enums/payment-status.enum.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { StripeService } from '../payments/stripe.service.js';
+import { actorOf } from '../audit-logs/actor.js';
+import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
+import { hasPremium, isStripeId } from './premium-period.js';
 
 export interface CurrencyRevenue {
   currency: string;
@@ -44,10 +48,57 @@ export class SubscriptionsService {
    */
   private async cancelInStripe(subscription: Subscription, atPeriodEnd: boolean): Promise<void> {
     const stripeId = subscription.stripeSubscriptionId;
-    if (!stripeId || stripeId.startsWith('sub_demo_')) {
-      return;
+    if (isStripeId(stripeId)) {
+      await this.stripeService.cancelSubscription(stripeId, atPeriodEnd);
     }
-    await this.stripeService.cancelSubscription(stripeId, atPeriodEnd);
+  }
+
+  /** Stops the charges now. Premium goes on until the paid period ends if `atPeriodEnd`. */
+  private async cancel(subscription: Subscription, atPeriodEnd: boolean): Promise<Subscription> {
+    await this.cancelInStripe(subscription, atPeriodEnd);
+
+    subscription.cancelAtPeriodEnd = atPeriodEnd;
+    subscription.canceledAt = new Date();
+    if (!atPeriodEnd) {
+      subscription.status = SubscriptionStatus.CANCELED;
+      subscription.endedAt = subscription.canceledAt;
+    }
+    return this.subscriptionRepository.save(subscription);
+  }
+
+  /**
+   * For an account that an admin closes: nobody could cancel it any more, so Stripe would
+   * go on charging the card. Everything ends at once with `now`, for an account about to be
+   * erased. Otherwise the paid time stays, in case the account comes back.
+   */
+  async stopBilling(userId: string, admin: AuthenticatedUser, { now = false } = {}): Promise<void> {
+    const subscriptions = await this.subscriptionRepository.find({
+      where: { userId, status: In([SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE]) },
+    });
+    for (const subscription of subscriptions) {
+      const atPeriodEnd = !now && subscription.status === SubscriptionStatus.ACTIVE;
+      if (atPeriodEnd && subscription.cancelAtPeriodEnd) continue;
+      await this.cancel(subscription, atPeriodEnd);
+      await this.auditLogsService.log({
+        ...actorOf(admin),
+        action: 'SUBSCRIPTION_CANCELED',
+        entityName: 'Subscription',
+        entityId: subscription.id,
+        newValues: { userId, cancelAtPeriodEnd: atPeriodEnd, canceledAt: subscription.canceledAt },
+      });
+    }
+  }
+
+  /** `stopBilling` for after the account was changed, which a Stripe outage must not undo. */
+  async stopBillingAfterChange(userId: string, admin: AuthenticatedUser): Promise<void> {
+    try {
+      await this.stopBilling(userId, admin);
+    } catch (error) {
+      this.logger.error(`Could not stop the subscription of user ${userId}: ${String(error)}`);
+      throw new BadRequestException(
+        'The account was changed, but its Premium subscription could not be cancelled. Cancel it under Subscriptions.',
+      );
+    }
   }
 
   /**
@@ -77,16 +128,7 @@ export class SubscriptionsService {
     }
 
     const atPeriodEnd = subscription.status === SubscriptionStatus.ACTIVE;
-    await this.cancelInStripe(subscription, atPeriodEnd);
-
-    subscription.cancelAtPeriodEnd = atPeriodEnd;
-    subscription.canceledAt = new Date();
-    if (!atPeriodEnd) {
-      subscription.status = SubscriptionStatus.CANCELED;
-      subscription.endedAt = subscription.canceledAt;
-    }
-
-    const saved = await this.subscriptionRepository.save(subscription);
+    const saved = await this.cancel(subscription, atPeriodEnd);
 
     await this.auditLogsService.log({
       actorId: userId,
@@ -147,14 +189,7 @@ export class SubscriptionsService {
   async cancelAdmin(id: string, adminId: string, adminEmail?: string): Promise<Subscription> {
     const sub = await this.findOneAdmin(id);
 
-    await this.cancelInStripe(sub, false);
-
-    sub.status = SubscriptionStatus.CANCELED;
-    sub.cancelAtPeriodEnd = false;
-    sub.canceledAt = new Date();
-    sub.endedAt = new Date();
-
-    const saved = await this.subscriptionRepository.save(sub);
+    const saved = await this.cancel(sub, false);
 
     await this.auditLogsService.log({
       actorId: adminId,
@@ -180,12 +215,12 @@ export class SubscriptionsService {
     successfulPayments: number;
     failedPayments: number;
   }> {
-    const now = new Date();
-
-    const active = await this.subscriptionRepository.find({
-      where: { status: SubscriptionStatus.ACTIVE, currentPeriodEnd: MoreThan(now) },
-      relations: { plan: true },
-    });
+    const active = (
+      await this.subscriptionRepository.find({
+        where: { status: SubscriptionStatus.ACTIVE },
+        relations: { plan: true },
+      })
+    ).filter((subscription) => hasPremium(subscription));
 
     const totalSubscribers = await this.subscriptionRepository.count();
 

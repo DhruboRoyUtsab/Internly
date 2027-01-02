@@ -113,12 +113,53 @@ describe('From posting an internship to an offer (e2e)', () => {
     goneId = id;
   });
 
+  it('takes the internships of somebody who is no longer a recruiter off the site', async () => {
+    const former = await app.createAccount('recruiter');
+    const { id } = (await post(former)).data;
+    const turn = (role: string) =>
+      app.call('patch', `/admin/users/${former.id}/role`, {
+        token: admin.accessToken,
+        body: { role },
+      });
+    const visible = async () => (await app.call('get', `/public/internships/${id}`)).status;
+    await turn('STUDENT');
+    expect(await visible()).toBe(404);
+
+    // Back and forth also works when the student profile was hidden in between.
+    const [profile] = await app.dataSource.query(
+      'SELECT id FROM student_profiles WHERE user_id = $1',
+      [former.id],
+    );
+    await app.call('delete', `/student-profile/soft/${profile.id}`, { token: admin.accessToken });
+    expect((await turn('RECRUITER')).status).toBe(200);
+    expect(await visible()).toBe(200);
+    expect((await turn('STUDENT')).status).toBe(200);
+    const mine = await app.call('get', '/student-profile/me', { token: former.accessToken });
+    expect(mine.status).toBe(200);
+  });
+
+  it('refuses null characters and far-off pages instead of failing', async () => {
+    for (const query of ['search=a%00b', 'page=1000000000000000000']) {
+      expect((await app.call('get', `/public/internships?${query}`)).status).toBe(400);
+    }
+    expect((await post(recruiter, { title: 'Backend\u0000 Intern' })).status).toBe(400);
+  });
+
   it('shows guests a preview only', async () => {
     const { data, meta } = await app.call('get', '/public/internships');
     expect(data).toHaveLength(2);
     expect(data[0]).toMatchObject({ isLocked: true, companyName: 'Novatech Ltd' });
     expect(data[0].description).toBeUndefined();
     expect(meta.access.tier).toBe('GUEST');
+  });
+
+  it('takes applications from students only, with a real letter', async () => {
+    expect((await apply(recruiter, internshipId)).status).toBe(403);
+    const blank = await app.call('post', `/internships/${internshipId}/applications`, {
+      token: student.accessToken,
+      body: { coverLetterText: '   ' },
+    });
+    expect(blank.status).toBe(400);
   });
 
   it('keeps unverified students from applying', async () => {

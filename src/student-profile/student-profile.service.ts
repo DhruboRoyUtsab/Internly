@@ -14,22 +14,11 @@ import { UpdateStudentProfileDto } from './dto/update-student-profile.dto.js';
 import { Application } from '../applications/entities/application.entity.js';
 import { Internship } from '../internships/entities/internship.entity.js';
 import { actorOf } from '../audit-logs/actor.js';
+import { BLANK_PROFILE } from './blank-profile.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 
-/** What a hidden profile looks like once the student starts over. */
-const BLANK_PROFILE = {
-  institution: null,
-  degreeProgram: null,
-  department: null,
-  studyYear: null,
-  graduationYear: null,
-  skills: null,
-  interests: null,
-  portfolioUrl: null,
-  deleteAt: null,
-};
 
 @Injectable()
 export class StudentProfileService {

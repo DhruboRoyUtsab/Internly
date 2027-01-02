@@ -204,7 +204,7 @@ export class RecommendationsService {
     return this.internships
       .createQueryBuilder('i')
       .innerJoin('i.recruiter', 'r')
-      .innerJoin('r.user', 'u', "u.status = 'ACTIVE' AND u.deleteAt IS NULL")
+      .innerJoin('r.user', 'u', "u.status = 'ACTIVE' AND u.role = 'RECRUITER' AND u.deleteAt IS NULL")
       .where('i.status = :status', { status: InternshipStatus.ACTIVE })
       .andWhere('i.deadline >= :now', { now: new Date() })
       .andWhere('i.skills IS NOT NULL')

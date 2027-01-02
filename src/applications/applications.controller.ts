@@ -69,6 +69,8 @@ export class ApplicationsController {
       defParamCharset: 'utf8',
     }),
   )
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.STUDENT)
   @Post('internships/:internshipId/applications')
   submit(
     @CurrentUser() user: AuthenticatedUser,

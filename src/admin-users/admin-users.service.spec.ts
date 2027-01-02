@@ -13,9 +13,12 @@ describe('AdminUsersService', () => {
   let recruiterRepo: any;
   let studentProfileRepo: any;
   let auditLogs: any;
+  let subscriptions: any;
 
   const profileRepo = () => ({
     existsBy: vi.fn().mockResolvedValue(false),
+    findOne: vi.fn().mockResolvedValue(null),
+    update: vi.fn(),
     create: vi.fn((data) => data),
     save: vi.fn(),
   });
@@ -34,7 +37,14 @@ describe('AdminUsersService', () => {
     recruiterRepo = profileRepo();
     studentProfileRepo = profileRepo();
     auditLogs = { log: vi.fn() };
-    service = new AdminUsersService(userRepo, recruiterRepo, studentProfileRepo, auditLogs);
+    subscriptions = { stopBillingAfterChange: vi.fn() };
+    service = new AdminUsersService(
+      userRepo,
+      recruiterRepo,
+      studentProfileRepo,
+      auditLogs,
+      subscriptions,
+    );
   });
 
   describe('listUsers', () => {
@@ -91,9 +101,27 @@ describe('AdminUsersService', () => {
 
     it('keeps a profile that already exists', async () => {
       user!.role = 'RECRUITER';
-      studentProfileRepo.existsBy.mockResolvedValue(true);
+      studentProfileRepo.findOne.mockResolvedValue({ id: 'profile-1', deleteAt: null });
       await service.updateRole('user-1', 'STUDENT', admin);
       expect(studentProfileRepo.save).not.toHaveBeenCalled();
+      expect(studentProfileRepo.update).not.toHaveBeenCalled();
+      expect(subscriptions.stopBillingAfterChange).not.toHaveBeenCalled();
+    });
+
+    it('brings a hidden student profile back, empty', async () => {
+      user!.role = 'RECRUITER';
+      studentProfileRepo.findOne.mockResolvedValue({ id: 'profile-1', deleteAt: new Date() });
+      await service.updateRole('user-1', 'STUDENT', admin);
+      expect(studentProfileRepo.update).toHaveBeenCalledWith(
+        'profile-1',
+        expect.objectContaining({ deleteAt: null, skills: null }),
+      );
+      expect(studentProfileRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('stops the subscription of somebody who is no longer a student', async () => {
+      await service.updateRole('user-1', 'RECRUITER', admin);
+      expect(subscriptions.stopBillingAfterChange).toHaveBeenCalledWith('user-1', admin);
     });
 
     it('logs nothing when the role is the same', async () => {

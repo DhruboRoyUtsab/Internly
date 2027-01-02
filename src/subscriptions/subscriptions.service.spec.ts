@@ -119,13 +119,51 @@ describe('SubscriptionsService', () => {
     });
   });
 
+  describe('stopBilling (an admin closes the account)', () => {
+    const admin: any = { id: 'admin-1', email: 'a@x.test', role: 'ADMIN' };
+    const paying = (values: object = {}) => ({
+      id: 'sub-1',
+      status: SubscriptionStatus.ACTIVE,
+      stripeSubscriptionId: 'sub_real_1',
+      ...values,
+    });
+
+    it('keeps the paid time when the account can come back, and ends at once otherwise', async () => {
+      mockSubRepo.find.mockResolvedValueOnce([paying()]).mockResolvedValueOnce([paying()]);
+      await service.stopBilling('u1', admin);
+      expect(mockStripeService.cancelSubscription).toHaveBeenLastCalledWith('sub_real_1', true);
+      await service.stopBilling('u1', admin, { now: true });
+      expect(mockStripeService.cancelSubscription).toHaveBeenLastCalledWith('sub_real_1', false);
+      expect(mockSubRepo.save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: SubscriptionStatus.CANCELED }),
+      );
+    });
+
+    it('leaves one alone that is ending already', async () => {
+      mockSubRepo.find.mockResolvedValue([paying({ cancelAtPeriodEnd: true })]);
+      await service.stopBilling('u1', admin);
+      expect(mockStripeService.cancelSubscription).not.toHaveBeenCalled();
+    });
+
+    it('tells the admin when Stripe could not be reached', async () => {
+      mockSubRepo.find.mockResolvedValue([paying()]);
+      mockStripeService.cancelSubscription.mockRejectedValue(new Error('Stripe is down'));
+      await expect(service.stopBillingAfterChange('u1', admin)).rejects.toThrow(
+        /changed.*Subscriptions/,
+      );
+      expect(mockSubRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getAnalyticsOverview (Platform Billing Analytics & MRR)', () => {
     it('adds up each currency on its own, with the real plan prices', async () => {
       const premium = { price: '4.99', currency: 'USD' };
+      const status = SubscriptionStatus.ACTIVE;
       mockSubRepo.find.mockResolvedValue([
-        { plan: premium },
-        { plan: { price: '500.00', currency: 'BDT' } },
-        { plan: premium, cancelAtPeriodEnd: true },
+        { status, plan: premium },
+        { status, plan: { price: '500.00', currency: 'BDT' } },
+        { status, plan: premium, cancelAtPeriodEnd: true },
+        { status, plan: premium, currentPeriodEnd: new Date('2026-01-01') },
       ]);
       mockSubRepo.count.mockResolvedValue(15);
 

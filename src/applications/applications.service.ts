@@ -88,7 +88,9 @@ export class ApplicationsService {
     }
     const { recruiter } = internship;
     // `user` is missing when the account is hidden.
-    const recruiterGone = recruiter && recruiter.user?.status !== 'ACTIVE';
+    const recruiterGone =
+      recruiter &&
+      (recruiter.user?.status !== 'ACTIVE' || recruiter.user.role !== UserRole.RECRUITER);
     if (internship.status !== 'ACTIVE' || recruiterGone) {
       throw new ConflictException(
         'This internship is not accepting applications.',

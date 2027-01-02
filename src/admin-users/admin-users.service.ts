@@ -5,6 +5,8 @@ import { Users } from '../users/entity/user.entity.js';
 import { RecruiterProfileEntities } from '../recruiters/entities/recruiter.profile.entities.js';
 import { StudentProfiles } from '../student-profile/entity/student-profile.entity.js';
 import { actorOf } from '../audit-logs/actor.js';
+import { BLANK_PROFILE } from '../student-profile/blank-profile.js';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import type { AuthenticatedUser } from '../common/interfaces/authhenticated.user.interface.js';
 import {
@@ -21,6 +23,7 @@ export class AdminUsersService {
     @InjectRepository(StudentProfiles)
     private readonly studentProfileRepo: Repository<StudentProfiles>,
     private readonly auditLogs: AuditLogsService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   async listUsers(
@@ -66,7 +69,6 @@ export class AdminUsersService {
       throw new BadRequestException('You can not change your own role');
     }
     const user = await this.getById(id);
-    await this.userRepo.update({ id }, { role });
 
     // Signup creates a profile for the chosen role; a role change didn't, so a
     // user promoted to RECRUITER got "Recruiter profile not found" when posting
@@ -79,13 +81,26 @@ export class AdminUsersService {
         }),
       );
     }
-    if (role === 'STUDENT' && !(await this.studentProfileRepo.existsBy({ userId: id }))) {
-      await this.studentProfileRepo.save(this.studentProfileRepo.create({ userId: id }));
+    if (role === 'STUDENT') {
+      // user_id is unique even for hidden rows, so a hidden profile is reused, empty.
+      const profile = await this.studentProfileRepo.findOne({
+        where: { userId: id },
+        withDeleted: true,
+      });
+      if (!profile) {
+        await this.studentProfileRepo.save(this.studentProfileRepo.create({ userId: id }));
+      } else if (profile.deleteAt) {
+        await this.studentProfileRepo.update(profile.id, BLANK_PROFILE as object);
+      }
     }
+    // After the profile, so that nobody ends up with a role but no profile for it.
+    await this.userRepo.update({ id }, { role });
 
     if (user.role !== role) {
       await this.logChange(admin, id, 'USER_ROLE_CHANGED', { role: user.role }, { role });
     }
+    // Premium is for students, and only they can open the page to cancel it.
+    if (role !== 'STUDENT') await this.subscriptions.stopBillingAfterChange(id, admin);
     return this.getById(id);
   }
 
@@ -101,6 +116,7 @@ export class AdminUsersService {
       const action = status === 'SUSPENDED' ? 'USER_SUSPENDED' : 'USER_ACTIVATED';
       await this.logChange(admin, id, action, { status: user.status }, { status });
     }
+    if (status === 'SUSPENDED') await this.subscriptions.stopBillingAfterChange(id, admin);
     return this.getById(id);
   }
 

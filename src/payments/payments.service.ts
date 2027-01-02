@@ -1,3 +1,4 @@
+import { hasPremium, isStripeId } from '../subscriptions/premium-period.js';
 import {
   Injectable,
   Logger,
@@ -7,7 +8,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, EntityManager, In } from 'typeorm';
+import { Repository, DataSource, EntityManager, In, Not } from 'typeorm';
 import { Payment } from './entities/payment.entity.js';
 import { StripeEvent } from './entities/stripe-event.entity.js';
 import { Subscription } from '../subscriptions/entities/subscription.entity.js';
@@ -36,23 +37,15 @@ function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
   return typeof sub === 'string' ? sub : (sub.id ?? null);
 }
 
-/** True while the student has Premium. */
-function isRunning(subscription: Subscription | null): boolean {
-  return (
-    subscription?.status === SubscriptionStatus.ACTIVE &&
-    (!subscription.currentPeriodEnd || subscription.currentPeriodEnd > new Date())
-  );
-}
-
-/** One more month, counted from the end of what is already paid. */
-function monthAfter(paidUntil?: Date | null): Date {
-  const end = new Date(Math.max(Date.now(), paidUntil?.getTime() ?? 0));
+function monthAfter(start: Date): Date {
+  const end = new Date(start);
   end.setMonth(end.getMonth() + 1);
   return end;
 }
 
-/** Demo subscriptions have no counterpart in Stripe. */
-const isStripeId = (id?: string | null) => Boolean(id) && !id!.startsWith('sub_demo_');
+/** Now, or the end of what is already paid if that is later. */
+const paidOrNow = (paidUntil?: Date | null) =>
+  new Date(Math.max(Date.now(), paidUntil?.getTime() ?? 0));
 
 @Injectable()
 export class PaymentsService {
@@ -144,7 +137,7 @@ export class PaymentsService {
         'Your last payment failed. Cancel that subscription first, then subscribe again.',
       );
     }
-    if (isRunning(existing)) {
+    if (hasPremium(existing)) {
       throw new ConflictException('You already have an active Premium subscription.');
     }
   }
@@ -407,7 +400,7 @@ export class PaymentsService {
     });
 
     const oldStatus = subscription?.status ?? null;
-    const running = isRunning(subscription);
+    const running = hasPremium(subscription);
     const oldStripeId: string | null = subscription?.stripeSubscriptionId ?? null;
     const newStripeId = (session.subscription as string) ?? null;
     if (running && newStripeId && newStripeId === oldStripeId) {
@@ -427,7 +420,7 @@ export class PaymentsService {
     ) {
       await this.stripeService.cancelSubscription(keepOld ? newStripeId : oldStripeId, false);
     }
-    const periodEnd = monthAfter(running ? subscription.currentPeriodEnd : null);
+    const periodEnd = monthAfter(paidOrNow(running ? subscription.currentPeriodEnd : null));
 
     if (!subscription) {
       subscription = queryRunner.manager.create(Subscription, {
@@ -460,8 +453,9 @@ export class PaymentsService {
     const payment = queryRunner.manager.create(Payment, {
       userId,
       subscriptionId: subscription.id,
-      amount: plan ? Number(plan.price) : 4.99,
-      currency: plan ? plan.currency : 'USD',
+      // What Stripe charged. The plan can have a new price since the checkout was opened.
+      amount: session.amount_total != null ? session.amount_total / 100 : Number(plan?.price ?? 4.99),
+      currency: session.currency?.toUpperCase() ?? plan?.currency ?? 'USD',
       status: PaymentStatus.SUCCEEDED,
       stripePaymentIntentId: (session.payment_intent as string) ?? null,
       // payment_intent is null for subscriptions. A refund finds it through the invoice.
@@ -484,6 +478,23 @@ export class PaymentsService {
     };
   }
 
+  /**
+   * The subscription an invoice belongs to, read after locking the student: two webhooks
+   * about the same invoice can arrive at the same moment.
+   */
+  private async lockSubscription(
+    manager: EntityManager,
+    invoice: Stripe.Invoice,
+  ): Promise<Subscription | null> {
+    const stripeSubscriptionId = invoiceSubscriptionId(invoice);
+    if (!stripeSubscriptionId) return null;
+    const find = () => manager.findOne(Subscription, { where: { stripeSubscriptionId } });
+    const found = await find();
+    if (!found) return null;
+    await this.lockStudent(manager, found.userId);
+    return find();
+  }
+
   private async processInvoicePaymentSucceeded(
     invoice: Stripe.Invoice,
     queryRunner: any,
@@ -492,16 +503,14 @@ export class PaymentsService {
     // checkout.session.completed; recording it again double-counts revenue.
     if ((invoice as any).billing_reason === 'subscription_create') return;
 
-    const stripeSubId = invoiceSubscriptionId(invoice);
-    if (!stripeSubId) return;
-
-    const subscription = await queryRunner.manager.findOne(Subscription, {
-      where: { stripeSubscriptionId: stripeSubId },
-    });
-
+    const subscription = await this.lockSubscription(queryRunner.manager, invoice);
     if (!subscription) return;
 
-    const periodEnd = monthAfter(subscription.currentPeriodEnd);
+    // Stripe charges a little late. Counted from now, every month would start later.
+    const { currentPeriodEnd } = subscription;
+    const periodEnd = monthAfter(
+      hasPremium(subscription) && currentPeriodEnd ? currentPeriodEnd : paidOrNow(currentPeriodEnd),
+    );
 
     subscription.status = SubscriptionStatus.ACTIVE;
     subscription.currentPeriodEnd = periodEnd;
@@ -535,14 +544,16 @@ export class PaymentsService {
     invoice: Stripe.Invoice,
     queryRunner: any,
   ) {
-    const stripeSubId = invoiceSubscriptionId(invoice);
-    if (!stripeSubId) return;
+    const subscription = await this.lockSubscription(queryRunner.manager, invoice);
 
-    const subscription = await queryRunner.manager.findOne(Subscription, {
-      where: { stripeSubscriptionId: stripeSubId },
-    });
+    if (subscription && subscription.status !== SubscriptionStatus.CANCELED) {
+      // Webhooks can arrive in any order: this can be an earlier try of an invoice that is
+      // paid by now.
+      const paid = await queryRunner.manager.findOne(Payment, {
+        where: { stripeInvoiceId: invoice.id, status: Not(PaymentStatus.FAILED) },
+      });
+      if (paid) return;
 
-    if (subscription) {
       subscription.status = SubscriptionStatus.PAST_DUE;
       await queryRunner.manager.save(subscription);
 
